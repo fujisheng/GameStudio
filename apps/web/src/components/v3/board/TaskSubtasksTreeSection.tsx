@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   EXECUTION_PHASE_META,
   deriveExecutionPhaseFromLegacy,
@@ -14,7 +14,7 @@ import {
   getSessionPurposeLabel,
 } from "../../../lib/session-lineage-ui";
 import { ExecutionTelemetryStrip } from "../../execution/ExecutionTelemetryStrip";
-import { StudioIcon } from "../../icons";
+import { MemberAvatar } from "../../MemberAvatar";
 import { Button } from "../../ui/Button";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { TaskStatusRingIcon } from "../shared/TaskStatusRingIcon";
@@ -43,14 +43,20 @@ export interface TaskSubtasksTreeSectionProps {
   ticketLookup: ReadonlyMap<string, TicketTelemetryLookupEntry>;
   checklists: ReadonlyArray<WorkItemChecklistItem>;
   busy: boolean;
+  showAddChecklistExternal?: boolean;
   onSelectChildWorkItem: (itemId: string, openInDock: boolean) => void;
+  onToggleChildWorkItemStatus?: (itemId: string, nextDone: boolean) => Promise<void> | void;
   onOpenTicketSession: (ticketId: string) => void;
   onRetryTicket: (ticket: TicketTelemetryLookupEntry) => void;
-  onDispatchTicket: () => void;
   onToggleChecklist: (checklistId: string, isDone: boolean) => void;
   onDeleteChecklist: (checklistId: string) => void;
   onAddChecklist: (title: string) => Promise<void> | void;
   onRecovered?: () => void;
+}
+
+function isDoneStatus(status: string | null | undefined): boolean {
+  const s = (status ?? "").trim().toLowerCase();
+  return s === "done" || s === "merged" || s === "completed" || s === "passed" || s === "pass";
 }
 
 function isRetryableTicket(t: TicketTelemetryLookupEntry): boolean {
@@ -64,10 +70,38 @@ function isRetryableTicket(t: TicketTelemetryLookupEntry): boolean {
   );
 }
 
+function isActiveOrProblemTicket(t: TicketTelemetryLookupEntry): boolean {
+  const s = (t.ticketStatus ?? t.status).toLowerCase();
+  const p = (t.phase ?? t.telemetry?.phase ?? "").toLowerCase();
+  if (isRetryableTicket(t)) return true;
+  if (
+    s === "running" ||
+    s === "starting" ||
+    s === "queued" ||
+    s === "in_progress" ||
+    s === "waiting"
+  ) {
+    return true;
+  }
+  return p === "running" || p === "starting" || p === "queued";
+}
+
+function flattenSubtasks(nodes: ReadonlyArray<TaskSubtaskNode>): TaskSubtaskNode[] {
+  const out: TaskSubtaskNode[] = [];
+  for (const n of nodes) {
+    out.push(n);
+    if (n.children && n.children.length > 0) {
+      out.push(...flattenSubtasks(n.children));
+    }
+  }
+  return out;
+}
+
 /**
- * 子任务与执行拆解树 + 轻量检查清单：
- * - 无子任务/工单时不渲染冗余空壳分组
- * - 存在时以清晰层级展示职能、状态、进度、遥测与就地重试入口
+ * 子任务 C 位单行树 + 按需检查清单：
+ * - 零 AI 控制台黑话（无派发/执行拆解文案）
+ * - 支持两级缩进与点击圆形状态图标实时勾选完成（驱动父任务进度扇形）
+ * - 0 子任务且 0 检查项且未手动展开添加栏时彻底隐藏
  */
 export function TaskSubtasksTreeSection({
   projectId,
@@ -75,22 +109,34 @@ export function TaskSubtasksTreeSection({
   ticketLookup,
   checklists,
   busy,
+  showAddChecklistExternal = false,
   onSelectChildWorkItem,
+  onToggleChildWorkItemStatus,
   onOpenTicketSession,
   onRetryTicket,
-  onDispatchTicket,
   onToggleChecklist,
   onDeleteChecklist,
   onAddChecklist,
   onRecovered,
 }: TaskSubtasksTreeSectionProps) {
   const [checklistInput, setChecklistInput] = useState("");
-  const [showAddChecklist, setShowAddChecklist] = useState(checklists.length > 0);
+  const [showAddChecklist, setShowAddChecklist] = useState(
+    checklists.length > 0 || showAddChecklistExternal,
+  );
 
+  useEffect(() => {
+    if (showAddChecklistExternal || checklists.length > 0) {
+      setShowAddChecklist(true);
+    }
+  }, [checklists.length, showAddChecklistExternal]);
+
+  if (subtasks.length === 0 && checklists.length === 0 && !showAddChecklist) {
+    return null;
+  }
+
+  const allFlat = flattenSubtasks(subtasks);
   const doneCount = checklists.filter((c) => c.isDone).length;
-  const completedSubtasks = subtasks.filter((s) =>
-    ["done", "merged", "completed"].includes((s.ticketStatus ?? s.status).toLowerCase()),
-  ).length;
+  const completedSubtasks = allFlat.filter((s) => isDoneStatus(s.ticketStatus ?? s.status)).length;
 
   const submitChecklist = async () => {
     const val = checklistInput.trim();
@@ -99,183 +145,203 @@ export function TaskSubtasksTreeSection({
     setChecklistInput("");
   };
 
+  const renderNode = (node: TaskSubtaskNode, depth: number) => {
+    const isChild = depth > 0;
+    const nodeStatus = node.ticketStatus ?? node.status;
+    const nodeDone = isDoneStatus(nodeStatus);
+    const ticket = node.kind === "ticket" ? ticketLookup.get(node.id) : undefined;
+    const retryable = ticket ? isRetryableTicket(ticket) : false;
+    const showTelemetry = ticket ? isActiveOrProblemTicket(ticket) : false;
+    const purposeLabel = ticket
+      ? getSessionPurposeLabel(ticket.sessionPurpose, {
+          taskType: ticket.taskType,
+          roleLabel: ticket.roleLabel,
+        })
+      : "";
+    const pureExecState = ticket
+      ? getPureExecutionStateLabel(ticket.status, ticket.ticketStatus)
+      : null;
+    const ticketPhase = (ticket?.phase ?? ticket?.telemetry?.phase ?? "").toLowerCase();
+    const isRecoveryPhase =
+      ticketPhase === "waiting_auth_recovery" || ticketPhase === "waiting_auto_retry";
+    const derivedPhase = ticket
+      ? deriveExecutionPhaseFromLegacy({
+          telemetry: ticket.telemetry,
+          ticketStatus: ticket.ticketStatus,
+          jobStatus: ticket.status,
+          recoveryState: ticket.recoveryState,
+          retainedReason: ticket.retainedReason,
+          lastError: ticket.lastError,
+          errorCategory: ticket.errorCategory,
+        })
+      : null;
+    const stripShortLabel = derivedPhase
+      ? EXECUTION_PHASE_META[derivedPhase]?.shortLabelZh
+      : null;
+    const showSeparateExecState = Boolean(
+      !isRecoveryPhase &&
+        pureExecState &&
+        (!showTelemetry || pureExecState.label !== stripShortLabel),
+    );
+    const displayOwner = ticket?.initiatorName ?? node.assigneeName;
+
+    return (
+      <div key={`${node.kind}:${node.id}`}>
+        <div
+          data-testid={
+            node.kind === "ticket"
+              ? `work-detail-linked-ticket-${node.id}`
+              : `work-detail-subtask-${node.id}`
+          }
+          className={`relative flex min-h-[34px] items-center gap-2 rounded-[6px] py-1 pr-2 transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] ${
+            isChild ? "pl-7" : "pl-2"
+          }`}
+        >
+          {isChild ? (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute left-[15px] top-0 bottom-0 w-[1px] bg-[var(--border,var(--gs-hairline))]"
+            />
+          ) : null}
+
+          <span className="w-[54px] shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+            {node.code}
+          </span>
+
+          {node.kind === "work_item" && onToggleChildWorkItemStatus ? (
+            <button
+              type="button"
+              data-testid={`work-detail-subtask-toggle-${node.id}`}
+              aria-label={nodeDone ? "标记子任务为进行中" : "标记子任务为已完成"}
+              disabled={busy}
+              onClick={(e) => {
+                e.stopPropagation();
+                void onToggleChildWorkItemStatus(node.id, !nodeDone);
+              }}
+              className="inline-flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full border-0 bg-transparent p-0 transition-colors hover:bg-[var(--surface-selected,var(--gs-surface-hover))] disabled:opacity-50"
+            >
+              <TaskStatusRingIcon status={nodeStatus} progress={node.progress} size={14} />
+            </button>
+          ) : (
+            <span className="inline-flex h-[20px] w-[20px] shrink-0 items-center justify-center">
+              <TaskStatusRingIcon status={nodeStatus} progress={node.progress} size={14} />
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={(e) => {
+              if (node.kind === "ticket") {
+                onOpenTicketSession(node.id);
+              } else {
+                onSelectChildWorkItem(node.id, e.metaKey || e.ctrlKey);
+              }
+            }}
+            className={`min-w-0 flex-1 truncate border-0 bg-transparent p-0 text-left text-[13px] ${
+              nodeDone
+                ? "text-[var(--muted-foreground,var(--gs-text-secondary))]"
+                : "font-medium text-[var(--foreground,var(--gs-text-strong))]"
+            }`}
+          >
+            {node.title}
+          </button>
+
+          <div className="flex shrink-0 items-center gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+            <span className="hidden rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] sm:inline">
+              {purposeLabel || node.discipline}
+            </span>
+
+            {ticket ? (
+              <>
+                {showSeparateExecState && pureExecState ? (
+                  <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    {pureExecState.label}
+                  </span>
+                ) : null}
+                {showTelemetry ? (
+                  <ExecutionTelemetryStrip
+                    variant="compact"
+                    projectId={projectId}
+                    ticketId={ticket.id}
+                    telemetry={ticket.telemetry}
+                    ticketStatus={ticket.ticketStatus}
+                    jobStatus={ticket.status}
+                    recoveryState={ticket.recoveryState}
+                    retainedReason={ticket.retainedReason}
+                    lastError={ticket.lastError}
+                    errorCategory={ticket.errorCategory}
+                    workspaceMode={ticket.workspaceMode}
+                    onRetryFallback={() => onRetryTicket(ticket)}
+                    onRecovered={onRecovered}
+                  />
+                ) : null}
+                {retryable ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leadingIcon="retry"
+                    testId="work-detail-ticket-retry-btn"
+                    disabled={busy}
+                    onClick={() => onRetryTicket(ticket)}
+                  >
+                    重试
+                  </Button>
+                ) : null}
+              </>
+            ) : node.outputCount > 0 ? (
+              <span className="hidden font-mono text-[11px] tabular-nums text-[var(--faint-foreground)] sm:inline">
+                {node.outputCount} 项
+              </span>
+            ) : null}
+
+            {displayOwner ? (
+              <span className="inline-flex shrink-0 items-center gap-1" title={displayOwner}>
+                <MemberAvatar
+                  size="xs"
+                  kind={ticket ? "bot" : "human"}
+                  avatarUrl={node.assigneeAvatarUrl}
+                  displayName={displayOwner}
+                />
+                {ticket ? (
+                  <span className="hidden max-w-[96px] truncate md:inline">{displayOwner}</span>
+                ) : null}
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        {node.children && node.children.length > 0
+          ? node.children.map((child) => renderNode(child, depth + 1))
+          : null}
+      </div>
+    );
+  };
+
   return (
     <section
       data-testid="work-detail-subtasks-section"
-      className="gs-hairline-t space-y-4 pt-5"
+      className="gs-hairline-t space-y-3 pt-5"
     >
       {subtasks.length > 0 ? (
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="m-0 flex items-center gap-2 text-[12px] font-semibold text-[var(--muted-foreground,var(--gs-text-muted))]">
-              <span>子任务与执行拆解</span>
-              <span className="font-mono text-[11px] font-normal tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                {completedSubtasks}/{subtasks.length}
+            <div className="flex min-w-0 items-center gap-2">
+              <h2 className="m-0 text-[12px] font-semibold text-[var(--muted-foreground,var(--gs-text-muted))]">
+                子任务
+              </h2>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                {completedSubtasks}/{allFlat.length}
               </span>
-            </h2>
-            <Button
-              variant="ghost"
-              size="sm"
-              leadingIcon="play"
-              disabled={busy}
-              onClick={onDispatchTicket}
-            >
-              派发
-            </Button>
+            </div>
           </div>
 
-          <div className="divide-y divide-[var(--border,var(--gs-hairline))] border-y border-[var(--border,var(--gs-hairline))]">
-            {subtasks.map((node) => {
-              const ticket = node.kind === "ticket" ? ticketLookup.get(node.id) : undefined;
-              const retryable = ticket ? isRetryableTicket(ticket) : false;
-              const purposeLabel = ticket
-                ? getSessionPurposeLabel(ticket.sessionPurpose, {
-                    taskType: ticket.taskType,
-                    roleLabel: ticket.roleLabel,
-                  })
-                : "";
-              const pureExecState = ticket
-                ? getPureExecutionStateLabel(ticket.status, ticket.ticketStatus)
-                : null;
-              const ticketPhase = (ticket?.phase ?? ticket?.telemetry?.phase ?? "").toLowerCase();
-              const isRecoveryPhase =
-                ticketPhase === "waiting_auth_recovery" ||
-                ticketPhase === "waiting_auto_retry";
-              const derivedPhase = ticket
-                ? deriveExecutionPhaseFromLegacy({
-                    telemetry: ticket.telemetry,
-                    ticketStatus: ticket.ticketStatus,
-                    jobStatus: ticket.status,
-                    recoveryState: ticket.recoveryState,
-                    retainedReason: ticket.retainedReason,
-                    lastError: ticket.lastError,
-                    errorCategory: ticket.errorCategory,
-                  })
-                : null;
-              const stripShortLabel = derivedPhase
-                ? EXECUTION_PHASE_META[derivedPhase]?.shortLabelZh
-                : null;
-              const showSeparateExecState = Boolean(
-                !isRecoveryPhase &&
-                  pureExecState &&
-                  pureExecState.label !== stripShortLabel,
-              );
-              const displayOwner = ticket?.initiatorName ?? node.assigneeName;
-
-              return (
-                <div
-                  key={`${node.kind}:${node.id}`}
-                  data-testid={
-                    node.kind === "ticket"
-                      ? `work-detail-linked-ticket-${node.id}`
-                      : `work-detail-subtask-${node.id}`
-                  }
-                  className="flex flex-wrap items-center justify-between gap-2 px-1.5 py-2 transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] rounded-[6px]"
-                >
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      if (node.kind === "ticket") {
-                        onOpenTicketSession(node.id);
-                      } else {
-                        onSelectChildWorkItem(node.id, e.metaKey || e.ctrlKey);
-                      }
-                    }}
-                    className="flex min-w-0 flex-1 items-center gap-2 border-0 bg-transparent p-0 text-left"
-                  >
-                    <TaskStatusRingIcon
-                      status={node.ticketStatus ?? node.status}
-                      progress={node.progress}
-                      size={14}
-                    />
-                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                      {node.code}
-                    </span>
-                    <span className="shrink-0 rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                      {purposeLabel || node.discipline}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                      {node.title}
-                    </span>
-                  </button>
-
-                  <div className="flex shrink-0 items-center gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    {displayOwner ? (
-                      <span className="truncate max-w-[112px]">
-                        {displayOwner}
-                      </span>
-                    ) : null}
-                    {ticket ? (
-                      <>
-                        {showSeparateExecState && pureExecState ? (
-                          <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                            {pureExecState.label}
-                          </span>
-                        ) : null}
-                        <ExecutionTelemetryStrip
-                          variant="compact"
-                          projectId={projectId}
-                          ticketId={ticket.id}
-                          telemetry={ticket.telemetry}
-                          ticketStatus={ticket.ticketStatus}
-                          jobStatus={ticket.status}
-                          recoveryState={ticket.recoveryState}
-                          retainedReason={ticket.retainedReason}
-                          lastError={ticket.lastError}
-                          errorCategory={ticket.errorCategory}
-                          workspaceMode={ticket.workspaceMode}
-                          onRetryFallback={() => onRetryTicket(ticket)}
-                          onRecovered={onRecovered}
-                        />
-                      </>
-                    ) : (
-                      <span className="font-mono tabular-nums">{node.progress}%</span>
-                    )}
-                    {retryable && ticket ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        leadingIcon="retry"
-                        testId="work-detail-ticket-retry-btn"
-                        disabled={busy}
-                        onClick={() => onRetryTicket(ticket)}
-                      >
-                        重试
-                      </Button>
-                    ) : null}
-                  </div>
-                </div>
-              );
-            })}
+          <div className="flex flex-col gap-0.5">
+            {subtasks.map((node) => renderNode(node, 0))}
           </div>
         </div>
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            {!showAddChecklist && checklists.length === 0 ? (
-              <button
-                type="button"
-                onClick={() => setShowAddChecklist(true)}
-                className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-              >
-                <StudioIcon name="plus" size="xs" aria-hidden />
-                <span>添加检查项</span>
-              </button>
-            ) : null}
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            leadingIcon="play"
-            disabled={busy}
-            onClick={onDispatchTicket}
-          >
-            派发执行
-          </Button>
-        </div>
-      )}
+      ) : null}
 
-      {(checklists.length > 0 || showAddChecklist) ? (
+      {checklists.length > 0 || showAddChecklist ? (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">

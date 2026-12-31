@@ -12,6 +12,9 @@ import {
 import { preserveIfUnchanged } from "../../lib/stable-refresh";
 import { useOptionalStudio } from "../../lib/store";
 import { useScrollFeather } from "../../lib/use-scroll-feather";
+import { selectDocsWikiPath } from "../../lib/v3/docs-col2-store";
+import { useOptionalWorkspaceV3 } from "../../lib/v3/workspace-context";
+import { setGlobalDocTarget } from "../../lib/v3/workspace-scope";
 import { MarkdownContent } from "../MarkdownContent";
 import { StudioIcon } from "../icons";
 import { StatusDot, type StatusDotTone } from "../ui/StatusDot";
@@ -84,6 +87,7 @@ export function KnowledgeDocRightDockPane({
   closeTab,
 }: RightDockPaneRenderContext<KnowledgeDocPanePayload>) {
   const studio = useOptionalStudio();
+  const v3 = useOptionalWorkspaceV3();
   const outerDockActions = useOptionalRightDockActions();
   const toast = useToast();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -147,12 +151,16 @@ export function KnowledgeDocRightDockPane({
 
   const handlePromoteToMain = useCallback(() => {
     if (!payload.path) return;
+    selectDocsWikiPath(payload.projectId, payload.path);
+    if (v3?.isAllProjectsScope) {
+      setGlobalDocTarget({ projectId: payload.projectId, path: payload.path });
+    }
     studio?.openKnowledgeDoc(payload.path, payload.projectId, {
       navigationMode: "drill",
       target: "center",
     });
     closeTab();
-  }, [closeTab, payload.path, payload.projectId, studio]);
+  }, [closeTab, payload.path, payload.projectId, studio, v3?.isAllProjectsScope]);
 
   const handleOpenRelativeDoc = useCallback(
     (docPath: string, bypassToCenter = false) => {
@@ -348,6 +356,17 @@ export function KnowledgeDocRightDockPane({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
+          {payload.path ? (
+            <button
+              type="button"
+              data-testid="dock-open-in-docs"
+              onClick={handlePromoteToMain}
+              className="inline-flex h-[24px] shrink-0 items-center gap-1 rounded-[5px] border-0 bg-transparent px-1.5 text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            >
+              <span>在文档中打开</span>
+              <StudioIcon name="arrow-up-right" size="xs" aria-hidden />
+            </button>
+          ) : null}
           {(() => {
             const st = DOC_STATUS_TONE[statusKey] ?? DOC_STATUS_TONE.archived!;
             return (

@@ -468,8 +468,12 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
       // Omit child from top level only when its parent is also visible in filteredWorkItems
       if (resolvedParent && filteredIdSet.has(resolvedParent)) continue;
       const derived = deriveWorkItemLifecycle(item, linkedJobsByItemId.get(item.id));
-      if (derived.stage === "executing") buckets.executing.push(item);
-      else if (derived.stage === "reviewing") buckets.reviewing.push(item);
+      if (
+        derived.stage === "executing" ||
+        (derived.stage === "planning" && item.status === "in_progress")
+      ) {
+        buckets.executing.push(item);
+      } else if (derived.stage === "reviewing") buckets.reviewing.push(item);
       else if (derived.stage === "completed") buckets.completed.push(item);
       else buckets.backlog.push(item);
     }

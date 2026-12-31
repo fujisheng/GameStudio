@@ -291,19 +291,21 @@ describe("Item 125 Stage 1 — Scheme A Task Detail Canvas & Pure-Reference Summ
     expect(screen.queryByTestId("work-detail-owner-review-bar")).toBeNull();
     expect(screen.queryByTestId("work-detail-deliverable-summary-card")).toBeNull();
 
-    // Dynamic groups present
+    // Layout A sections present, zero right-edge properties inspector
+    expect(screen.getByTestId("work-detail-inline-props")).toBeInTheDocument();
     expect(screen.getByTestId("work-detail-summary-entry")).toBeInTheDocument();
-    expect(screen.getByTestId("work-detail-artifact-group-gdd")).toBeInTheDocument();
-    expect(screen.getByTestId("work-detail-artifact-group-tech_spec")).toBeInTheDocument();
-    expect(screen.getByTestId("work-detail-art-gallery")).toBeInTheDocument();
+    expect(screen.getByTestId("work-detail-published-docs-section")).toBeInTheDocument();
+    expect(screen.getByTestId("work-detail-published-doc-docs/design/boss-gdd.md")).toBeInTheDocument();
+    expect(screen.getByTestId("work-detail-art-strip")).toBeInTheDocument();
+    expect(screen.getByTestId("work-detail-process-records-section")).toBeInTheDocument();
     expect(screen.getByTestId("work-detail-subtask-wi-129")).toBeInTheDocument();
-    expect(screen.getByTestId("work-detail-properties-inspector")).toBeInTheDocument();
+    expect(screen.queryByTestId("work-detail-properties-inspector")).toBeNull();
 
     // Single deduplicated event rendered once
     expect(screen.getAllByText("第一条评论")).toHaveLength(1);
 
     // Click GDD -> opens knowledge_doc in auxiliary panel
-    fireEvent.click(screen.getByTestId("work-detail-artifact-gdd:docs/design/boss-gdd.md"));
+    fireEvent.click(screen.getByTestId("work-detail-published-doc-docs/design/boss-gdd.md"));
     expect(mockOpenRightDockPane).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "knowledge_doc",
@@ -320,11 +322,11 @@ describe("Item 125 Stage 1 — Scheme A Task Detail Canvas & Pure-Reference Summ
       }),
     );
 
-    // Mobile properties sheet toggle works cleanly
-    fireEvent.click(screen.getByTestId("work-detail-mobile-props-toggle"));
-    expect(await screen.findByTestId("work-detail-properties-sheet")).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("关闭任务属性"));
-    expect(screen.queryByTestId("work-detail-properties-sheet")).toBeNull();
+    // Collapsible More properties panel opens and closes cleanly
+    fireEvent.click(screen.getByTestId("work-detail-more-props-toggle"));
+    expect(await screen.findByTestId("work-detail-more-props-panel")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("work-detail-more-props-toggle"));
+    expect(screen.queryByTestId("work-detail-more-props-panel")).toBeNull();
   });
 
   it("converges lightweight tasks to a single delivery row with zero empty groups", async () => {
@@ -391,13 +393,14 @@ describe("Item 125 Stage 1 — Scheme A Task Detail Canvas & Pure-Reference Summ
       </ToastProvider>,
     );
 
-    expect(await screen.findByTestId("work-detail-lightweight-delivery")).toBeInTheDocument();
-    expect(screen.queryByTestId("work-detail-artifact-group-gdd")).toBeNull();
-    expect(screen.queryByTestId("work-detail-artifact-group-tech_spec")).toBeNull();
+    expect(await screen.findByTestId("work-detail-process-records-section")).toBeInTheDocument();
+    expect(screen.getByTestId("work-detail-process-record-report:tkt-134")).toBeInTheDocument();
+    expect(screen.queryByTestId("work-detail-published-docs-section")).toBeNull();
+    expect(screen.queryByTestId("work-detail-decisions-section")).toBeNull();
     expect(screen.queryByTestId("work-detail-summary-entry")).toBeNull();
   });
 
-  it("yields TaskPropertiesInspector when RightDock is open and shows 返回任务属性 inside RightDockHost", async () => {
+  it("omits TaskPropertiesInspector and obsolete 返回任务属性 bar inside RightDockHost under Layout A", async () => {
     ensureBuiltinRightDockPanesRegistered();
     const item = makeItem();
     const detail: WorkItemDetail = {
@@ -449,11 +452,8 @@ describe("Item 125 Stage 1 — Scheme A Task Detail Canvas & Pure-Reference Summ
 
     await screen.findByTestId("work-detail-hero-title");
     expect(screen.queryByTestId("work-detail-properties-inspector")).toBeNull();
-
-    const backBtn = await screen.findByTestId("right-dock-back-to-task-props");
-    expect(backBtn).toHaveTextContent("返回任务属性");
-    fireEvent.click(backBtn);
-    expect(mockCloseRightDock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("right-dock-back-to-task-props")).toBeNull();
+    expect(screen.getByTestId("work-detail-inline-props")).toBeInTheDocument();
   });
 
   it("renders TaskConsolidatedSummaryRightDockPane with pure reference cards and chains clicks into Col 4", async () => {

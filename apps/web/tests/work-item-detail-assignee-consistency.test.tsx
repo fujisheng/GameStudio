@@ -143,7 +143,7 @@ describe("WorkItemDetailCanvas Overview assignee consistency", () => {
     vi.restoreAllMocks();
   });
 
-  it("shows 委派执行：项目总管 · 前端 in Overview select when assigneeMemberId is null and delegated worker exists", async () => {
+  it("shows clean delegated name without 委派执行 prefix when assigneeMemberId is null and delegated worker exists", async () => {
     const item = makeWorkItem({
       linkedTickets: [
         {
@@ -203,12 +203,13 @@ describe("WorkItemDetailCanvas Overview assignee consistency", () => {
     );
 
     const assigneeSelect = await screen.findByLabelText("工作项执行人");
-    expect(assigneeSelect.textContent).toContain("委派执行：项目总管 · 前端");
-    expect(assigneeSelect.textContent).not.toContain("未指派（待认领）");
+    expect(assigneeSelect.textContent).toContain("项目总管 · 前端");
+    expect(assigneeSelect.textContent).not.toContain("委派执行：");
+    expect(assigneeSelect.textContent).not.toContain("未指派");
     expect(assigneeSelect.getAttribute("data-value") ?? "").toBe("");
   });
 
-  it("keeps 未指派（待认领） when assigneeMemberId is null and no ticket or job is delegated", async () => {
+  it("keeps 未指派 when assigneeMemberId is null and no ticket or job is delegated", async () => {
     const item = makeWorkItem({
       status: "planned",
       lifecycleStage: "backlog",
@@ -257,7 +258,7 @@ describe("WorkItemDetailCanvas Overview assignee consistency", () => {
     );
 
     const assigneeSelect = await screen.findByLabelText("工作项执行人");
-    expect(assigneeSelect.textContent).toContain("未指派（待认领）");
+    expect(assigneeSelect.textContent).toBe("未指派");
     expect(assigneeSelect.textContent).not.toContain("委派执行：");
   });
 });

@@ -32,10 +32,12 @@ import {
   requestCreateWikiDoc,
   resetDocsFilters,
   selectDocsWikiPath,
+  setDocsGroupMode,
   setDocsSearchQuery,
   setDocsSort,
   useDocsCol2State,
 } from "../../../../lib/v3/docs-col2-store";
+import type { DocLinkedWorkItemSummary } from "@gamestudio/protocol";
 import {
   getCachedKnowledgeListing,
   getCachedReportAnnotationCounts,
@@ -69,6 +71,7 @@ import {
   MasterListGroup,
   MasterListRow,
 } from "../ContextualMasterListShell";
+import { TaskStatusRingIcon } from "../../shared/TaskStatusRingIcon";
 import type { DocsCol2PanelProps } from "./types";
 import "../../../../styles/v3/reports-wiki-v2.css";
 
@@ -587,7 +590,9 @@ function ProjectDocsCol2View({ projectId, onCollapse }: DocsCol2PanelProps) {
     }
     return {};
   });
+  const [expandedTaskGroups, setExpandedTaskGroups] = useState<Record<string, boolean>>({});
   const lastAutoExpandedDocPathRef = useRef<string | null>(null);
+  const lastAutoExpandedTaskKeyRef = useRef<string | null>(null);
   const prevProjectIdRef = useRef<string | null>(projectId);
 
   const { contextMenu, openContextMenu, closeContextMenu } =
@@ -599,7 +604,9 @@ function ProjectDocsCol2View({ projectId, onCollapse }: DocsCol2PanelProps) {
     if (prevProjectIdRef.current !== projectId) {
       prevProjectIdRef.current = projectId;
       lastAutoExpandedDocPathRef.current = null;
+      lastAutoExpandedTaskKeyRef.current = null;
       setExpandedBuckets({});
+      setExpandedTaskGroups({});
     }
   }, [projectId]);
 
@@ -764,6 +771,79 @@ function ProjectDocsCol2View({ projectId, onCollapse }: DocsCol2PanelProps) {
   const historicalDocs = groupedNonLedgerDocs.historical;
   const showHistoricalGroup = historicalDocs.length > 0;
 
+  const taskGroupedData = useMemo(() => {
+    const groupsMap = new Map<
+      string,
+      { summary: DocLinkedWorkItemSummary; docs: ProjectKnowledgeItem[] }
+    >();
+    const unlinkedDocs: ProjectKnowledgeItem[] = [];
+    const seenUnlinked = new Set<string>();
+
+    const allCandidateDocs: ProjectKnowledgeItem[] = [
+      ...queryFilteredAllItems.filter((it) => resolvePurifiedDocBucket(it) !== "historical"),
+    ];
+    for (const ledger of visibleLedgers) {
+      if (
+        ledger.item &&
+        !allCandidateDocs.some((d) => d.path === ledger.item!.path)
+      ) {
+        allCandidateDocs.push(ledger.item);
+      }
+    }
+
+    for (const doc of allCandidateDocs) {
+      const links = doc.linkedWorkItems ?? [];
+      if (links.length === 0) {
+        if (!seenUnlinked.has(doc.path)) {
+          seenUnlinked.add(doc.path);
+          unlinkedDocs.push(doc);
+        }
+        continue;
+      }
+      for (const wi of links) {
+        let entry = groupsMap.get(wi.id);
+        if (!entry) {
+          entry = { summary: wi, docs: [] };
+          groupsMap.set(wi.id, entry);
+        }
+        if (!entry.docs.some((d) => d.path === doc.path)) {
+          entry.docs.push(doc);
+        }
+      }
+    }
+
+    const groups = Array.from(groupsMap.values()).filter((g) => g.docs.length > 0);
+    groups.sort((a, b) => b.docs.length - a.docs.length || a.summary.code.localeCompare(b.summary.code));
+    return { groups, unlinkedDocs };
+  }, [queryFilteredAllItems, visibleLedgers]);
+
+  useEffect(() => {
+    if (docsState.docsGroupMode !== "task") return;
+    const activePath = docsState.wikiActivePath;
+    if (!activePath || !inWiki) return;
+    const selKey = `${projectId ?? ""}:${activePath}:${docsState.wikiSelectionNonce}`;
+    if (lastAutoExpandedTaskKeyRef.current === selKey) return;
+    const matchedGroup = taskGroupedData.groups.find((g) =>
+      g.docs.some((d) => d.path === activePath || d.path.endsWith(`/${activePath}`)),
+    );
+    const matchedUnlinked = !matchedGroup
+      ? taskGroupedData.unlinkedDocs.some(
+          (d) => d.path === activePath || d.path.endsWith(`/${activePath}`),
+        )
+      : false;
+    if (!matchedGroup && !matchedUnlinked) return;
+    const targetKey = matchedGroup ? matchedGroup.summary.id : "__unlinked__";
+    lastAutoExpandedTaskKeyRef.current = selKey;
+    setExpandedTaskGroups({ [targetKey]: true });
+  }, [
+    docsState.docsGroupMode,
+    docsState.wikiActivePath,
+    docsState.wikiSelectionNonce,
+    inWiki,
+    projectId,
+    taskGroupedData,
+  ]);
+
   useEffect(() => {
     const activePath = docsState.wikiActivePath;
     if (!activePath || !inWiki) return;
@@ -809,6 +889,14 @@ function ProjectDocsCol2View({ projectId, onCollapse }: DocsCol2PanelProps) {
 
   const headerDocCount = useMemo(() => {
     if (!knowledgeListing) return undefined;
+    if (docsState.docsGroupMode === "task") {
+      const uniquePaths = new Set<string>();
+      for (const g of taskGroupedData.groups) {
+        for (const d of g.docs) uniquePaths.add(d.path);
+      }
+      for (const d of taskGroupedData.unlinkedDocs) uniquePaths.add(d.path);
+      return uniquePaths.size;
+    }
     if (q) {
       const nonLedgerMatchCount =
         groupedNonLedgerDocs.standards.length +
@@ -825,11 +913,13 @@ function ProjectDocsCol2View({ projectId, onCollapse }: DocsCol2PanelProps) {
       ).length
     );
   }, [
+    docsState.docsGroupMode,
     groupedNonLedgerDocs,
     knowledgeItems,
     knowledgeListing,
     q,
     showLedgersGroup,
+    taskGroupedData,
     visibleLedgers.length,
   ]);
 
@@ -964,11 +1054,16 @@ function ProjectDocsCol2View({ projectId, onCollapse }: DocsCol2PanelProps) {
       annotationCountsMap[makeAnnotationCountKey("document", doc.path)]
         ?.openCount ?? 0;
     const docStatus = resolveWikiDocStatus(doc);
+    const linkedCodes =
+      docsState.docsGroupMode === "type" && doc.linkedWorkItems && doc.linkedWorkItems.length > 0
+        ? `关联 ${doc.linkedWorkItems.map((w) => w.code).slice(0, 2).join(", ")}`
+        : "";
     const metaLabel = isHistorical
       ? docStatus === "archived"
         ? "已归档"
         : "已替代"
       : [
+          linkedCodes,
           docStatus === "draft" ? "草案" : "",
           isGeneralReferenceFallback(doc) ? "通用参考" : "",
           doc.producedByRole
@@ -1036,6 +1131,46 @@ function ProjectDocsCol2View({ projectId, onCollapse }: DocsCol2PanelProps) {
       onSearchChange={(next) => {
         if (projectId) setDocsSearchQuery(projectId, next);
       }}
+      subStripSlot={
+        <div
+          role="tablist"
+          aria-label="文档分组方式"
+          className="grid grid-cols-2 rounded-[7px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-[2px]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={docsState.docsGroupMode === "type"}
+            data-testid="docs-group-mode-type"
+            onClick={() => {
+              if (projectId) setDocsGroupMode(projectId, "type");
+            }}
+            className={`h-[24px] rounded-[5px] border-0 px-1.5 text-[12px] font-medium transition-colors ${
+              docsState.docsGroupMode === "type"
+                ? "bg-[var(--page-canvas,var(--gs-surface))] text-[var(--foreground,var(--gs-text-strong))]"
+                : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+            }`}
+          >
+            按类型分组
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={docsState.docsGroupMode === "task"}
+            data-testid="docs-group-mode-task"
+            onClick={() => {
+              if (projectId) setDocsGroupMode(projectId, "task");
+            }}
+            className={`h-[24px] rounded-[5px] border-0 px-1.5 text-[12px] font-medium transition-colors ${
+              docsState.docsGroupMode === "task"
+                ? "bg-[var(--page-canvas,var(--gs-surface))] text-[var(--foreground,var(--gs-text-strong))]"
+                : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+            }`}
+          >
+            按任务聚合
+          </button>
+        </div>
+      }
       headerActions={[
         {
           id: "open-wiki-create",
@@ -1077,117 +1212,194 @@ function ProjectDocsCol2View({ projectId, onCollapse }: DocsCol2PanelProps) {
         </>
       }
     >
-      {/* 1. 核心三账本（与其他桶一致可折叠，默认折叠，带 [Lock] 与 0-Token [↻] 刷新） */}
-      {showLedgersGroup ? (
-        <MasterListGroup
-          label="核心三账本"
-          count={visibleLedgers.length}
-          testId="col2-docs-group-ledgers"
-          toggleTestId="col2-docs-group-ledgers-toggle"
-          open={isBucketOpen("ledgers")}
-          onToggle={(next) =>
-            setExpandedBuckets((prev) => ({ ...prev, ledgers: next }))
-          }
-          action={
-            <IconActionButton
-              icon="refresh"
-              size="sm"
-              label="0-Token 刷新三账本"
-              testId="col2-ledgers-refresh-btn"
-              loading={refreshingLedgers}
-              tooltipPlacement="bottom"
-              onClick={() => void handleRefreshLedgers()}
-            />
-          }
-        >
-          {visibleLedgers.map((ledger) => {
-            const selected = inWiki && docsState.wikiActivePath === ledger.path;
+      {docsState.docsGroupMode === "task" ? (
+        <>
+          {taskGroupedData.groups.map((grp) => {
+            const isOpen = Boolean(q) || Boolean(expandedTaskGroups[grp.summary.id]);
             return (
-              <div
-                key={ledger.path}
-                data-path={ledger.path}
-                title={ledger.desc}
-                className="min-w-0"
+              <MasterListGroup
+                key={grp.summary.id}
+                label={`${grp.summary.code} · ${grp.summary.title}`}
+                count={grp.docs.length}
+                leading={
+                  <TaskStatusRingIcon
+                    status={grp.summary.status}
+                    lifecycleStage={grp.summary.lifecycleStage}
+                    progress={grp.summary.progress}
+                    size={12}
+                  />
+                }
+                testId={`col2-docs-group-task-${grp.summary.id}`}
+                toggleTestId={`col2-docs-group-task-${grp.summary.id}-toggle`}
+                open={isOpen}
+                onToggle={(next) =>
+                  setExpandedTaskGroups((prev) => ({ ...prev, [grp.summary.id]: next }))
+                }
               >
-                <MasterListRow
-                  testId={`col2-docs-ledger-${ledger.fileName}`}
-                  active={selected}
-                  className="py-1"
-                  leading={
-                    <StudioIcon
-                      name="lock"
-                      size="xs"
-                      className="text-[var(--faint-foreground)]"
-                    />
-                  }
-                  title={ledger.fileName}
-                  onClick={() => handleSelectWikiDoc(ledger.path)}
-                />
-              </div>
+                <div className="gs-v5-docs-dir-children flex flex-col gap-0.5 min-w-0">
+                  {grp.docs.map((doc) => {
+                    const b = resolvePurifiedDocBucket(doc);
+                    return renderDocRow(doc, b === "ledgers" ? "standards" : b);
+                  })}
+                </div>
+              </MasterListGroup>
             );
           })}
-        </MasterListGroup>
-      ) : null}
 
-      {/* 2–5. 四大现行语义资产分类（硬约束与规范 / 架构设计 / 美术与视觉风格 / 玩法与策划文档） */}
-      {activeBucketsToRender.map((bucketKey) => {
-        const meta = PURIFIED_DOC_BUCKET_META[bucketKey];
-        const docsInBucket = groupedNonLedgerDocs[bucketKey];
-        return (
-          <MasterListGroup
-            key={bucketKey}
-            label={meta.label}
-            count={docsInBucket.length}
-            testId={`col2-docs-group-${bucketKey}`}
-            toggleTestId={`col2-docs-group-${bucketKey}-toggle`}
-            open={isBucketOpen(bucketKey)}
-            onToggle={(next) =>
-              setExpandedBuckets((prev) => ({ ...prev, [bucketKey]: next }))
-            }
-          >
-            <div className="gs-v5-docs-dir-children flex flex-col gap-0.5 min-w-0">
-              {docsInBucket.map((doc) => renderDocRow(doc, bucketKey))}
-            </div>
-          </MasterListGroup>
-        );
-      })}
-
-      {/* 6. 历史与已替代文档（与其他桶一致的普通折叠分组，置底，默认折叠） */}
-      {showHistoricalGroup ? (
-        <MasterListGroup
-          label={PURIFIED_DOC_BUCKET_META.historical.label}
-          count={historicalDocs.length}
-          testId="col2-docs-group-historical"
-          toggleTestId="col2-docs-wiki-historical-toggle"
-          open={isBucketOpen("historical")}
-          onToggle={(next) =>
-            setExpandedBuckets((prev) => ({ ...prev, historical: next }))
-          }
-        >
-          <div className="gs-v5-docs-dir-children flex flex-col gap-0.5 min-w-0">
-            {historicalDocs.map((doc) => renderDocRow(doc, "historical"))}
-          </div>
-        </MasterListGroup>
-      ) : null}
-
-      {!hasAnyVisibleDocs ? (
-        <div
-          data-testid="col2-docs-empty"
-          className="flex flex-col items-center gap-2 px-3 py-6 text-center text-[12px] text-[var(--faint-foreground)]"
-        >
-          <span>{q ? "暂无匹配的文档" : "暂无项目文档"}</span>
-          {q && projectId ? (
-            <button
-              type="button"
-              data-testid="col2-docs-reset-filters"
-              onClick={() => resetDocsFilters(projectId)}
-              className="border-0 bg-transparent px-2 py-1 rounded-[6px] text-[12px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] transition-colors"
+          {taskGroupedData.unlinkedDocs.length > 0 ? (
+            <MasterListGroup
+              label="公共基座文档"
+              count={taskGroupedData.unlinkedDocs.length}
+              testId="col2-docs-group-unlinked"
+              toggleTestId="col2-docs-group-unlinked-toggle"
+              open={Boolean(q) || Boolean(expandedTaskGroups["__unlinked__"])}
+              onToggle={(next) =>
+                setExpandedTaskGroups((prev) => ({ ...prev, __unlinked__: next }))
+              }
             >
-              清空搜索
-            </button>
+              <div className="gs-v5-docs-dir-children flex flex-col gap-0.5 min-w-0">
+                {taskGroupedData.unlinkedDocs.map((doc) => {
+                  const b = resolvePurifiedDocBucket(doc);
+                  return renderDocRow(doc, b === "ledgers" ? "standards" : b);
+                })}
+              </div>
+            </MasterListGroup>
           ) : null}
-        </div>
-      ) : null}
+
+          {taskGroupedData.groups.length === 0 && taskGroupedData.unlinkedDocs.length === 0 ? (
+            <div
+              data-testid="col2-docs-empty"
+              className="flex flex-col items-center gap-2 px-3 py-6 text-center text-[12px] text-[var(--faint-foreground)]"
+            >
+              <span>{q ? "暂无匹配的文档" : "暂无项目文档"}</span>
+              {q && projectId ? (
+                <button
+                  type="button"
+                  data-testid="col2-docs-reset-filters"
+                  onClick={() => resetDocsFilters(projectId)}
+                  className="border-0 bg-transparent px-2 py-1 rounded-[6px] text-[12px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] transition-colors"
+                >
+                  清空搜索
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </>
+      ) : (
+        <>
+          {/* 1. 核心三账本（与其他桶一致可折叠，默认折叠，带 [Lock] 与 0-Token [↻] 刷新） */}
+          {showLedgersGroup ? (
+            <MasterListGroup
+              label="核心三账本"
+              count={visibleLedgers.length}
+              testId="col2-docs-group-ledgers"
+              toggleTestId="col2-docs-group-ledgers-toggle"
+              open={isBucketOpen("ledgers")}
+              onToggle={(next) =>
+                setExpandedBuckets((prev) => ({ ...prev, ledgers: next }))
+              }
+              action={
+                <IconActionButton
+                  icon="refresh"
+                  size="sm"
+                  label="0-Token 刷新三账本"
+                  testId="col2-ledgers-refresh-btn"
+                  loading={refreshingLedgers}
+                  tooltipPlacement="bottom"
+                  onClick={() => void handleRefreshLedgers()}
+                />
+              }
+            >
+              {visibleLedgers.map((ledger) => {
+                const selected = inWiki && docsState.wikiActivePath === ledger.path;
+                return (
+                  <div
+                    key={ledger.path}
+                    data-path={ledger.path}
+                    title={ledger.desc}
+                    className="min-w-0"
+                  >
+                    <MasterListRow
+                      testId={`col2-docs-ledger-${ledger.fileName}`}
+                      active={selected}
+                      className="py-1"
+                      leading={
+                        <StudioIcon
+                          name="lock"
+                          size="xs"
+                          className="text-[var(--faint-foreground)]"
+                        />
+                      }
+                      title={ledger.fileName}
+                      onClick={() => handleSelectWikiDoc(ledger.path)}
+                    />
+                  </div>
+                );
+              })}
+            </MasterListGroup>
+          ) : null}
+
+          {/* 2–5. 四大现行语义资产分类（硬约束与规范 / 架构设计 / 美术与视觉风格 / 玩法与策划文档） */}
+          {activeBucketsToRender.map((bucketKey) => {
+            const meta = PURIFIED_DOC_BUCKET_META[bucketKey];
+            const docsInBucket = groupedNonLedgerDocs[bucketKey];
+            return (
+              <MasterListGroup
+                key={bucketKey}
+                label={meta.label}
+                count={docsInBucket.length}
+                testId={`col2-docs-group-${bucketKey}`}
+                toggleTestId={`col2-docs-group-${bucketKey}-toggle`}
+                open={isBucketOpen(bucketKey)}
+                onToggle={(next) =>
+                  setExpandedBuckets((prev) => ({ ...prev, [bucketKey]: next }))
+                }
+              >
+                <div className="gs-v5-docs-dir-children flex flex-col gap-0.5 min-w-0">
+                  {docsInBucket.map((doc) => renderDocRow(doc, bucketKey))}
+                </div>
+              </MasterListGroup>
+            );
+          })}
+
+          {/* 6. 历史与已替代文档（与其他桶一致的普通折叠分组，置底，默认折叠） */}
+          {showHistoricalGroup ? (
+            <MasterListGroup
+              label={PURIFIED_DOC_BUCKET_META.historical.label}
+              count={historicalDocs.length}
+              testId="col2-docs-group-historical"
+              toggleTestId="col2-docs-wiki-historical-toggle"
+              open={isBucketOpen("historical")}
+              onToggle={(next) =>
+                setExpandedBuckets((prev) => ({ ...prev, historical: next }))
+              }
+            >
+              <div className="gs-v5-docs-dir-children flex flex-col gap-0.5 min-w-0">
+                {historicalDocs.map((doc) => renderDocRow(doc, "historical"))}
+              </div>
+            </MasterListGroup>
+          ) : null}
+
+          {!hasAnyVisibleDocs ? (
+            <div
+              data-testid="col2-docs-empty"
+              className="flex flex-col items-center gap-2 px-3 py-6 text-center text-[12px] text-[var(--faint-foreground)]"
+            >
+              <span>{q ? "暂无匹配的文档" : "暂无项目文档"}</span>
+              {q && projectId ? (
+                <button
+                  type="button"
+                  data-testid="col2-docs-reset-filters"
+                  onClick={() => resetDocsFilters(projectId)}
+                  className="border-0 bg-transparent px-2 py-1 rounded-[6px] text-[12px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] transition-colors"
+                >
+                  清空搜索
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </>
+      )}
 
       {/* Admission Governance Audit Dialog (relocated to slot 1 shield-check trigger) */}
       <Dialog

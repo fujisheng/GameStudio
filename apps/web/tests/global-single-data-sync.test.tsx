@@ -1135,7 +1135,7 @@ describe("Global <-> Single-Project Data Sync across all 7 domains", () => {
     });
 
     // Open linked delivery report artifact in auxiliary panel, then close dock before switching domain
-    fireEvent.click(await screen.findByTestId("work-detail-artifact-report:rep-b-1"));
+    fireEvent.click(await screen.findByTestId("work-detail-process-record-report:rep-b-1"));
     await waitFor(() => {
       expect(screen.getByText("Beta 交付报告完整正文")).toBeInTheDocument();
     });
