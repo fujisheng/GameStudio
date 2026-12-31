@@ -10,7 +10,6 @@ import {
   normalizeSettingsSection,
   searchSettingsCatalog,
 } from "../src/lib/settings-catalog";
-import { selectStudioOption } from "./helpers/select-helper";
 
 function createJsonRes(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -450,7 +449,7 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     await user.click(screen.getByTestId("settings-nav-models"));
     expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("CLI 与模型");
     expect(within(settingsView).getByTestId("settings-open-model-picker")).toBeInTheDocument();
-    const hasMatrix = Boolean(within(settingsView).queryByTestId("settings-capability-matrix-card"));
+    const hasMatrix = Boolean(within(settingsView).queryByTestId("capability-matrix-panel"));
     const hasEmpty = Boolean(within(settingsView).queryByTestId("matrix-empty-onboarding"));
     expect(hasMatrix || hasEmpty).toBe(true);
     if (hasMatrix) {
@@ -581,17 +580,12 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     // Auto-save persists immediately across models & dispatch without any manual Save button
     await user.click(screen.getByTestId("settings-nav-models"));
     expect(within(settingsView).queryByTestId("save-studio-settings-button")).toBeNull();
-    await user.click(within(settingsView).getByTestId("settings-global-dispatch-prefs-toggle"));
-    await selectStudioOption(
-      user,
-      within(settingsView).getByTestId("settings-dispatch-bias-select"),
-      "quality",
-    );
+    await user.click(within(settingsView).getByTestId("dispatch-strategy-quality_first"));
     await waitFor(() => {
       expect(
         patchCalls.some((c) => {
-          const pool = c.modelPool as { dispatchBias?: string } | undefined;
-          return c.dispatchSchemaVersion === 3 && pool?.dispatchBias === "quality";
+          const pool = c.modelPool as { dispatchStrategy?: string; dispatchBias?: string } | undefined;
+          return c.dispatchSchemaVersion === 3 && pool?.dispatchStrategy === "quality_first" && pool?.dispatchBias === "quality";
         }),
       ).toBe(true);
     });

@@ -7,6 +7,7 @@ import {
   DispatchActivityIdSchema,
   DispatchPresetSchema,
   DispatchRequestPhaseSchema,
+  DispatchStrategySchema,
   GetSubscriptionUsageQuerySchema,
   ModelCapabilityIdSchema,
   ModelCatalogOverrideSchema,
@@ -147,6 +148,7 @@ const SimulateDispatchBodySchema = z.object({
   allowTextFallbackForImages: z.boolean().optional(),
   allowUpwardTierBorrow: z.boolean().optional(),
   allowFreeTier: z.boolean().optional(),
+  strategyOverride: DispatchStrategySchema.optional(),
 });
 
 const CreateCraftProjectSchema = z.object({
@@ -281,6 +283,9 @@ export function registerRuntimeSettingsRoutes(
             : {}),
           ...(body.allowFreeTier !== undefined
             ? { allowFreeTier: body.allowFreeTier }
+            : {}),
+          ...(body.strategyOverride !== undefined
+            ? { strategyOverride: body.strategyOverride }
             : {}),
           contextHints: {
             ...(body.hasImages !== undefined ? { hasImages: body.hasImages } : {}),

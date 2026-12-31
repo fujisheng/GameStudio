@@ -197,8 +197,8 @@ export function ModelPickerModal({
       open={open}
       size="lg"
       presentation="auto"
-      title="选择我的模型"
-      description="仅勾选的模型会在能力矩阵与全站选择器中出现，取消后立即隐藏并自动回退。"
+      title="添加模型到模型池"
+      description="仅池内模型可被调度并在全站选择器中出现，移出后立即隐藏并自动顺延。"
       testId="model-picker-modal"
       onClose={onClose}
       className="gs-modal-fixed-height"

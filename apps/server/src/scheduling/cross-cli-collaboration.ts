@@ -229,9 +229,7 @@ export function selectConsultPeer(input: {
   usageSummary?: SubscriptionUsageSummary | null;
 }): SelectedPeerTarget | null {
   const needsVision = Boolean(
-    input.hasImages ||
-      input.requiredCapabilities?.includes("vision") ||
-      input.targetActivity === "ui_visual",
+    input.hasImages || input.requiredCapabilities?.includes("vision"),
   );
   const needsImageGen = Boolean(
     input.requiredCapabilities?.includes("image_generation") ||
@@ -678,9 +676,7 @@ export function selectDelegateTarget(input: {
   const effectiveActivity: DispatchActivityId =
     input.targetActivity ?? legacyTaskTypeToActivity(effectiveTaskType);
   const needsVision = Boolean(
-    input.hasImages ||
-      effectiveActivity === "ui_visual" ||
-      input.requiredCapabilities?.includes("vision"),
+    input.hasImages || input.requiredCapabilities?.includes("vision"),
   );
   const needsImageGen = Boolean(
     effectiveActivity === "image_create" ||

@@ -248,7 +248,13 @@ export function ExecutionTelemetryStrip({
     modelLabel ||
     null;
   const runtimeLabel = [displayExecutor, displayModel].filter(Boolean).join(" · ");
-  const degradedFrom = effectiveTelemetry?.degradedFrom ?? null;
+  const rawDegradedFrom = effectiveTelemetry?.degradedFrom ?? null;
+  const degradedFrom =
+    rawDegradedFrom &&
+    rawDegradedFrom.reasonCode !== "matrix_soft_capability_fallback" &&
+    rawDegradedFrom.reasonCode !== "explicit_override_soft_capability_bypass"
+      ? rawDegradedFrom
+      : null;
   const wsModeLabel = formatWorkspaceModeLabel(
     effectiveTelemetry?.workspaceMode ?? workspaceMode ?? null,
     variant === "compact",

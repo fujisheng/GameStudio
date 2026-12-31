@@ -331,7 +331,7 @@ describe("Phase 2A: ACP video/auth probing, video contract & matrix resolver", (
     });
     expect(routed.providerId).toBe("antigravity");
     expect(routed.modelId).toBe("claude-opus-4");
-    expect(routed.modelSource).toBe("pool_upward_borrow");
+    expect(routed.modelSource).toBe("model_pool_dispatch");
   });
 
   it("fixes v2 activityRule.enabled === false leaking defaultDifficulty / extraRequiredCapabilities / allowedProviders", () => {

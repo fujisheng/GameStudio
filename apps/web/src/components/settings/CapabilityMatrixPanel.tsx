@@ -1,44 +1,44 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type {
-  ModelCapabilityId,
+  DispatchStrategy,
   ModelFallbackPolicy,
   ModelPoolConfig,
   ModelPoolEntry,
+  ModelRoleTier,
   QuotaPoolCooldown,
-  TaskDifficulty,
 } from "@gamestudio/protocol";
 import type { DiscoveredProviderInfo, ProviderCatalogSummary } from "../../lib/api";
 import {
-  addCustomColumn,
-  computeMatrixPreviewHighlight,
-  evaluateMatrixCellTransportStatus,
-  formatDifficultyLong,
-  formatDifficultyShort,
-  getMatrixColumns,
+  DISPATCH_STRATEGY_OPTIONS,
+  MODEL_POOL_TEST_SCENARIOS,
+  ROLE_TIER_SELECT_OPTIONS,
+  computeScenarioPreviewHighlight,
+  getEffectiveDispatchStrategy,
   makePoolRowKey,
-  pinPreferredFamily,
-  removeCustomColumn,
   removeSelectedModel,
   reorderMatrixRow,
-  resetMatrixRow,
+  resetEntryBinaryCapabilities,
   resolveModelRowMeta,
+  resolveRowDisplayState,
   restoreRemovedModel,
-  setMatrixCell,
+  setDispatchStrategy,
+  setEntryBinaryCapability,
+  setEntryRoleTier,
+  toggleEntryFreeTierLimited,
   updateMatrixRowEffort,
   updateMatrixRowMeta,
-  type MatrixColumnMeta,
+  type ModelPoolTestScenario,
 } from "../../lib/model-pool-ui";
 import { StudioIcon } from "../icons";
-import { Dialog } from "../ui/Dialog";
-import { Button } from "../ui/Button";
-import { StatusDot } from "../ui/StatusDot";
-import { Menu, type MenuItem } from "../ui/Menu";
 import { ActionSheet } from "../ui/ActionSheet";
+import { Dialog } from "../ui/Dialog";
+import { Menu, type MenuItem } from "../ui/Menu";
 import { useIsCompactViewport } from "../ui/Sheet";
+import { StatusDot } from "../ui/StatusDot";
+import { StudioSelect } from "../ui/StudioSelect";
 import { useToast } from "../ui/Toast";
 import { DispatchTagSandboxBar } from "./DispatchTagSandboxBar";
-import { MatrixCellPopover } from "./MatrixCellPopover";
-import { SettingsSwitch } from "./SettingsControls";
+import { MatrixCellPopover, type BinaryCapKey } from "./MatrixCellPopover";
 
 export interface CapabilityMatrixPanelProps {
   modelPool: ModelPoolConfig;
@@ -69,14 +69,10 @@ function DragGripGlyph() {
   );
 }
 
-interface ActivePopoverState {
-  rowKey: string;
+interface ActiveCapsPopover {
   providerId: string;
   modelId: string;
   modelLabel: string;
-  columnId: string;
-  columnLabel: string;
-  value: TaskDifficulty | null;
   anchorRect: DOMRect | null;
 }
 
@@ -86,11 +82,15 @@ interface RowMenuState {
   anchorEl: HTMLElement | null;
 }
 
-interface RemovedUndoState {
-  entry: ModelPoolEntry;
-  index: number;
-  label: string;
-}
+const CONTEXT_OPTIONS = [
+  { value: "", label: "自动识别" },
+  { value: "64", label: "64K" },
+  { value: "128", label: "128K" },
+  { value: "200", label: "200K" },
+  { value: "400", label: "400K" },
+  { value: "1000", label: "1M" },
+  { value: "2000", label: "2M" },
+];
 
 export function CapabilityMatrixPanel({
   modelPool,
@@ -105,69 +105,41 @@ export function CapabilityMatrixPanel({
   sandboxOpen,
   onChangeModelPool,
   onOpenPicker,
-  onEnableUpwardBorrow,
 }: CapabilityMatrixPanelProps) {
   const isCompact = useIsCompactViewport();
   const toast = useToast();
 
-  const [addingColumn, setAddingColumn] = useState(false);
-  const [newColName, setNewColName] = useState("");
-  const [newColError, setNewColError] = useState<string | null>(null);
-  const colInputRef = useRef<HTMLInputElement | null>(null);
-
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
   const [dropTargetIdx, setDropTargetIdx] = useState<number | null>(null);
 
-  const [activePopover, setActivePopover] = useState<ActivePopoverState | null>(null);
+  const [activeCaps, setActiveCaps] = useState<ActiveCapsPopover | null>(null);
   const [rowMenu, setRowMenu] = useState<RowMenuState | null>(null);
   const rowMenuAnchorRef = useRef<HTMLElement | null>(null);
-  const [metaModalEntry, setMetaModalEntry] = useState<ModelPoolEntry | null>(null);
+  const [contextModalEntry, setContextModalEntry] = useState<ModelPoolEntry | null>(null);
   const [effortModalEntry, setEffortModalEntry] = useState<ModelPoolEntry | null>(null);
-  const [undoBanner, setUndoBanner] = useState<RemovedUndoState | null>(null);
-  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // 试测选模状态
-  const [sandboxTags, setSandboxTags] = useState<ModelCapabilityId[]>(["coding"]);
-  const [sandboxDifficulty, setSandboxDifficulty] = useState<TaskDifficulty>("medium");
-  const [sandboxImages, setSandboxImages] = useState(false);
-  const [sandboxCoolPrimary, setSandboxCoolPrimary] = useState(false);
+  const [activeScenarioId, setActiveScenarioId] = useState<string>(
+    MODEL_POOL_TEST_SCENARIOS[1]!.id,
+  );
+  const activeScenario: ModelPoolTestScenario = useMemo(
+    () =>
+      MODEL_POOL_TEST_SCENARIOS.find((s) => s.id === activeScenarioId) ??
+      MODEL_POOL_TEST_SCENARIOS[0]!,
+    [activeScenarioId],
+  );
 
-  const columns = useMemo(() => getMatrixColumns(modelPool), [modelPool]);
-
-  // 清理已删除列的试测标签
-  useEffect(() => {
-    const validIds = new Set(columns.map((c) => c.id));
-    setSandboxTags((prev) => {
-      const next = prev.filter((id) => validIds.has(id));
-      return next.length === prev.length ? prev : next;
-    });
-  }, [columns]);
-
-  useEffect(() => {
-    if (addingColumn) {
-      window.setTimeout(() => colInputRef.current?.focus({ preventScroll: true }), 16);
-    }
-  }, [addingColumn]);
-
-  useEffect(() => {
-    return () => {
-      if (undoTimerRef.current !== null) clearTimeout(undoTimerRef.current);
-    };
-  }, []);
+  const strategy = getEffectiveDispatchStrategy(modelPool);
 
   const preview = useMemo(() => {
     if (!sandboxOpen) return null;
-    return computeMatrixPreviewHighlight({
+    return computeScenarioPreviewHighlight({
       modelPool,
       providers,
       policy: modelFallbackPolicy,
       cooldowns,
       poolBufferExhaustedKeys,
       dailyBudgetExceeded,
-      requiredTags: sandboxTags,
-      difficulty: sandboxDifficulty,
-      hasImages: sandboxImages,
-      coolPrimaryPool: sandboxCoolPrimary,
+      scenario: activeScenario,
     });
   }, [
     sandboxOpen,
@@ -177,10 +149,7 @@ export function CapabilityMatrixPanel({
     cooldowns,
     poolBufferExhaustedKeys,
     dailyBudgetExceeded,
-    sandboxTags,
-    sandboxDifficulty,
-    sandboxImages,
-    sandboxCoolPrimary,
+    activeScenario,
   ]);
 
   const activeCooldownKeys = useMemo(() => {
@@ -192,56 +161,26 @@ export function CapabilityMatrixPanel({
     return set;
   }, [cooldowns]);
 
-  const hasGeminiNotFirst = useMemo(() => {
-    if (modelPool.entries.length <= 1) return false;
-    const firstIsGemini = /gemini/i.test(modelPool.entries[0]!.modelId);
-    const anyOtherGemini = modelPool.entries
-      .slice(1)
-      .some((e) => /gemini/i.test(e.modelId));
-    return !firstIsGemini && anyOtherGemini;
-  }, [modelPool.entries]);
-
-  const handleConfirmAddColumn = () => {
-    const res = addCustomColumn(modelPool, newColName);
-    if (!res.ok) {
-      setNewColError(res.error);
-      return;
-    }
-    onChangeModelPool(res.nextPool);
-    setNewColName("");
-    setNewColError(null);
-    setAddingColumn(false);
-  };
-
-  const handleUndoRemove = (state: RemovedUndoState) => {
-    if (undoTimerRef.current !== null) {
-      clearTimeout(undoTimerRef.current);
-      undoTimerRef.current = null;
-    }
-    setUndoBanner(null);
-    onChangeModelPool(restoreRemovedModel(modelPool, state.entry, state.index));
-  };
-
   const modelPoolRef = useRef(modelPool);
   modelPoolRef.current = modelPool;
+
+  const handleStrategyChange = (next: DispatchStrategy) => {
+    if (!canManage || next === strategy) return;
+    onChangeModelPool(setDispatchStrategy(modelPool, next));
+  };
+
+  const handleMoveRow = (fromIdx: number, toIdx: number) => {
+    if (!canManage) return;
+    if (toIdx < 0 || toIdx >= modelPool.entries.length || fromIdx === toIdx) return;
+    onChangeModelPool(reorderMatrixRow(modelPool, fromIdx, toIdx));
+  };
 
   const handleRemoveRow = (entry: ModelPoolEntry, label: string) => {
     const res = removeSelectedModel(modelPool, entry.providerId, entry.modelId);
     if (!res.removedEntry) return;
-    const removedState: RemovedUndoState = {
-      entry: res.removedEntry,
-      index: res.removedIndex,
-      label,
-    };
     onChangeModelPool(res.nextPool);
-    setUndoBanner(removedState);
-    if (undoTimerRef.current !== null) clearTimeout(undoTimerRef.current);
-    undoTimerRef.current = setTimeout(() => {
-      setUndoBanner(null);
-      undoTimerRef.current = null;
-    }, 7000);
     toast.show({
-      id: `matrix-remove-${entry.providerId}-${entry.modelId}`,
+      id: `pool-remove-${entry.providerId}-${entry.modelId}`,
       title: `已移出「${label}」`,
       description: "该模型已从全站选择器隐藏",
       tone: "neutral",
@@ -249,990 +188,607 @@ export function CapabilityMatrixPanel({
       action: {
         label: "撤销",
         onClick: () => {
-          setUndoBanner(null);
-          if (undoTimerRef.current !== null) {
-            clearTimeout(undoTimerRef.current);
-            undoTimerRef.current = null;
-          }
           onChangeModelPool(
-            restoreRemovedModel(modelPoolRef.current, removedState.entry, removedState.index),
+            restoreRemovedModel(modelPoolRef.current, res.removedEntry!, res.removedIndex),
           );
         },
       },
     });
   };
 
-  const openCellEditor = (
-    el: HTMLElement,
-    entry: ModelPoolEntry,
-    modelLabel: string,
-    col: MatrixColumnMeta,
-  ) => {
-    if (!canManage) return;
-    const rowKey = makePoolRowKey(entry.providerId, entry.modelId);
-    setActivePopover((prev) => {
-      if (prev && prev.rowKey === rowKey && prev.columnId === col.id) {
-        return null;
-      }
-      return {
-        rowKey,
-        providerId: entry.providerId,
-        modelId: entry.modelId,
-        modelLabel,
-        columnId: col.id,
-        columnLabel: col.label,
-        value: entry.cells[col.id] ?? null,
-        anchorRect: el.getBoundingClientRect(),
-      };
-    });
-  };
+  const activeCapsEntry = useMemo(() => {
+    if (!activeCaps) return null;
+    const key = makePoolRowKey(activeCaps.providerId, activeCaps.modelId);
+    return (
+      modelPool.entries.find((e) => makePoolRowKey(e.providerId, e.modelId) === key) ?? null
+    );
+  }, [activeCaps, modelPool.entries]);
 
-  const buildRowMenuItems = (entry: ModelPoolEntry, modelLabel: string): MenuItem[] => {
-    const meta = resolveModelRowMeta(entry, providers, providerSummaries);
-    const hasEfforts = (meta.model?.supportedEfforts?.length ?? 0) > 0;
-    return [
-      {
+  const activeCapsMeta = useMemo(() => {
+    if (!activeCapsEntry) return null;
+    return resolveModelRowMeta(activeCapsEntry, providers, providerSummaries);
+  }, [activeCapsEntry, providers, providerSummaries]);
+
+  const activeCapsDisplay = useMemo(() => {
+    if (!activeCapsEntry || !activeCapsMeta) return null;
+    return resolveRowDisplayState(
+      activeCapsEntry,
+      activeCapsMeta.cliCapabilities,
+      activeCapsMeta.model,
+    );
+  }, [activeCapsEntry, activeCapsMeta]);
+
+  const rowMenuItems: MenuItem[] = useMemo(() => {
+    if (!rowMenu) return [];
+    const { entry, modelLabel } = rowMenu;
+    const rowMeta = resolveModelRowMeta(entry, providers, providerSummaries);
+    const limited = Boolean(entry.freeTierLimited ?? entry.isFreeTierHint);
+    const supportedEfforts = rowMeta.model?.supportedEfforts ?? [];
+    const items: MenuItem[] = [];
+    if (supportedEfforts.length > 0) {
+      items.push({
         id: "effort",
-        label: "默认推理强度",
-        description: entry.defaultEffort || "跟随任务难度",
+        testId: "pool-row-menu-effort",
+        label: `默认推理强度（${entry.defaultEffort || "跟随模型"}）`,
         icon: "sliders",
-        disabled: !canManage || !hasEfforts,
-        testId: "matrix-row-menu-effort",
-        onSelect: () => setEffortModalEntry(entry),
+        disabled: !canManage,
+        onSelect: () => {
+          setRowMenu(null);
+          setEffortModalEntry(entry);
+        },
+      });
+    }
+    items.push(
+      {
+        id: "context",
+        label: `上下文上限（${rowMeta.contextLabel || "自动"}）`,
+        icon: "layers",
+        disabled: !canManage,
+        onSelect: () => {
+          setRowMenu(null);
+          setContextModalEntry(entry);
+        },
       },
       {
-        id: "meta",
-        label: "技术属性",
-        description: "工具 / 长文本 / 轻量",
-        icon: "cpu",
+        id: "free-tier",
+        label: limited ? "取消「仅轻量或兜底」标记" : "标记为「免费 / 仅轻量或兜底」",
+        icon: "shield",
         disabled: !canManage,
-        testId: "matrix-row-menu-meta",
-        onSelect: () => setMetaModalEntry(entry),
+        onSelect: () => {
+          setRowMenu(null);
+          onChangeModelPool(
+            toggleEntryFreeTierLimited(modelPool, entry.providerId, entry.modelId, !limited),
+          );
+        },
       },
       {
         id: "reset",
-        label: "恢复默认能力",
-        icon: "retry",
+        label: "恢复自动探测能力",
+        icon: "refresh",
         disabled: !canManage,
-        testId: "matrix-row-menu-reset",
         onSelect: () => {
-          const fallbackModel = meta.model ?? {
-            id: entry.modelId,
-            name: meta.displayName,
-            displayName: meta.displayName,
-          };
+          setRowMenu(null);
           onChangeModelPool(
-            resetMatrixRow(
+            resetEntryBinaryCapabilities(
               modelPool,
               entry.providerId,
               entry.modelId,
-              fallbackModel,
-              meta.cliCapabilities,
+              rowMeta.model ?? { id: entry.modelId, name: modelLabel },
+              rowMeta.cliCapabilities,
             ),
           );
         },
       },
       {
         id: "remove",
-        label: "移出矩阵",
+        label: "移出模型池",
         icon: "trash",
         tone: "danger",
         dividerBefore: true,
         disabled: !canManage,
-        testId: "matrix-row-menu-remove",
-        onSelect: () => handleRemoveRow(entry, modelLabel),
+        onSelect: () => {
+          setRowMenu(null);
+          handleRemoveRow(entry, modelLabel);
+        },
       },
-    ];
-  };
-
-  const activeMetaEntry = useMemo(() => {
-    if (!metaModalEntry) return null;
-    const key = makePoolRowKey(metaModalEntry.providerId, metaModalEntry.modelId);
-    return (
-      modelPool.entries.find(
-        (e) => makePoolRowKey(e.providerId, e.modelId) === key,
-      ) ?? null
     );
-  }, [metaModalEntry, modelPool.entries]);
+    return items;
+  }, [rowMenu, providers, providerSummaries, canManage, modelPool, onChangeModelPool]);
 
-  const activeEffortEntry = useMemo(() => {
-    if (!effortModalEntry) return null;
-    const key = makePoolRowKey(effortModalEntry.providerId, effortModalEntry.modelId);
-    return (
-      modelPool.entries.find(
-        (e) => makePoolRowKey(e.providerId, e.modelId) === key,
-      ) ?? null
-    );
-  }, [effortModalEntry, modelPool.entries]);
-
-  const rowMenuItems = useMemo(
-    () => (rowMenu ? buildRowMenuItems(rowMenu.entry, rowMenu.modelLabel) : []),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [rowMenu, modelPool, providers, providerSummaries, canManage],
-  );
-
-  const renderUndoBanner = () =>
-    undoBanner ? (
-      <div
-        data-testid="matrix-undo-banner"
-        className="flex items-center justify-between gap-3 px-4 py-2 border-t border-[var(--border,var(--gs-hairline))] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[12px]"
-      >
-        <span className="text-[var(--gs-text-secondary)] truncate">
-          已移出「{undoBanner.label}」，该模型已从全站选择器隐藏
-        </span>
-        <button
-          type="button"
-          data-testid="matrix-undo-button"
-          onClick={() => handleUndoRemove(undoBanner)}
-          className="inline-flex items-center gap-1 font-medium text-[var(--gs-accent-text)] shrink-0 hover:underline underline-offset-2"
-        >
-          <StudioIcon name="undo" size="xs" />
-          <span>撤销</span>
-        </button>
-      </div>
-    ) : null;
-
-  const toolbar = (
-    <div className="gs-matrix-toolbar">
-      <div className="gs-matrix-toolbar-title">
-        <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--gs-text-strong)]">
-          能力矩阵
-        </h2>
-        <span
-          data-testid="matrix-selected-count"
-          className="text-[11px] font-normal tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]"
-        >
-          {modelPool.entries.length} 个模型
-        </span>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        {hasGeminiNotFirst && canManage && (
-          <Button
-            variant="ghost"
-            size="sm"
-            leadingIcon="pin"
-            testId="matrix-pin-gemini"
-            title="偏好 Gemini 置顶"
-            aria-label="偏好 Gemini 置顶"
-            onClick={() => onChangeModelPool(pinPreferredFamily(modelPool, "gemini"))}
-          >
-            置顶
-          </Button>
-        )}
-
-        {addingColumn ? (
-          <form
-            className="flex items-center gap-1.5"
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleConfirmAddColumn();
-            }}
-          >
-            <input
-              ref={colInputRef}
-              type="text"
-              value={newColName}
-              maxLength={16}
-              data-testid="matrix-new-column-input"
-              placeholder="如 3D / 音频"
-              onChange={(e) => {
-                setNewColName(e.target.value);
-                if (newColError) setNewColError(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  setAddingColumn(false);
-                  setNewColName("");
-                  setNewColError(null);
-                }
-              }}
-              className="gs-input h-[26px] w-28 rounded-md px-2 text-base sm:text-[12px]"
-            />
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              testId="matrix-new-column-submit"
-            >
-              添加
-            </Button>
-            <button
-              type="button"
-              onClick={() => {
-                setAddingColumn(false);
-                setNewColName("");
-                setNewColError(null);
-              }}
-              className="gs-matrix-action-btn"
-              aria-label="取消新增能力列"
-            >
-              <StudioIcon name="close" size="xs" />
-            </button>
-          </form>
-        ) : (
-          <Button
-            variant="ghost"
-            size="sm"
-            leadingIcon="plus"
-            disabled={!canManage || (modelPool.customTags?.length ?? 0) >= 16}
-            testId="matrix-add-column-btn"
-            onClick={() => {
-              setNewColError(null);
-              setAddingColumn(true);
-            }}
-          >
-            新增能力
-          </Button>
-        )}
-      </div>
-      {newColError && (
-        <div
-          data-testid="matrix-new-column-error"
-          className="w-full text-[11px] text-[var(--gs-danger)]"
-        >
-          {newColError}
-        </div>
-      )}
-    </div>
-  );
-
-  const sandboxBarNode = sandboxOpen ? (
-    <DispatchTagSandboxBar
-      columns={columns}
-      selectedTags={sandboxTags}
-      difficulty={sandboxDifficulty}
-      hasImages={sandboxImages}
-      coolPrimaryPool={sandboxCoolPrimary}
-      baselinePrimaryPoolKey={preview?.baselinePrimaryPoolKey ?? null}
-      decision={preview?.decision ?? null}
-      providers={providers}
-      providerSummaries={providerSummaries}
-      onToggleTag={(colId) =>
-        setSandboxTags((prev) =>
-          prev.includes(colId) ? prev.filter((id) => id !== colId) : [...prev, colId],
-        )
-      }
-      onChangeDifficulty={setSandboxDifficulty}
-      onToggleImages={() => setSandboxImages((prev) => !prev)}
-      onToggleCoolPrimary={() => setSandboxCoolPrimary((prev) => !prev)}
-      onOpenPicker={onOpenPicker}
-      onEnableUpwardBorrow={onEnableUpwardBorrow}
-    />
-  ) : null;
-
-  const renderCellButton = (
-    entry: ModelPoolEntry,
-    modelLabel: string,
-    col: MatrixColumnMeta,
-    meta: ReturnType<typeof resolveModelRowMeta>,
-  ) => {
-    const val = entry.cells[col.id] ?? null;
-    const rowKey = makePoolRowKey(entry.providerId, entry.modelId);
-    const isOpen =
-      activePopover?.rowKey === rowKey && activePopover.columnId === col.id;
-    const transport = evaluateMatrixCellTransportStatus({
-      entry,
-      columnId: col.id,
-      cliCapabilities: meta.cliCapabilities,
-      model: meta.model,
-    });
-    const tierAttr = val ?? "none";
-
-    return (
-      <div className="gs-matrix-cell-wrap">
-        <button
-          type="button"
-          disabled={!canManage}
-          data-testid={`matrix-cell-${entry.providerId}::${entry.modelId}::${col.id}`}
-          data-tier={tierAttr}
-          data-open={isOpen ? "true" : "false"}
-          aria-label={`${modelLabel} · ${col.label}：${formatDifficultyLong(val)}`}
-          title={
-            transport.title ||
-            `${col.label}：${formatDifficultyLong(val)}${canManage ? "（点击切换）" : ""}`
-          }
-          onClick={(e) => openCellEditor(e.currentTarget, entry, modelLabel, col)}
-          className={`gs-matrix-cell-btn ${isOpen ? "" : "!border-0 !shadow-none"}`}
-        >
-          <span>{formatDifficultyShort(val)}</span>
-          {transport.kind === "cli_tool" && transport.badgeLabel && (
-            <span className="gs-matrix-cell-tool-flag">{transport.badgeLabel}</span>
-          )}
-        </button>
-        {transport.kind === "warning" && (
-          <span
-            aria-label={transport.title}
-            title={transport.title}
-            className="gs-matrix-cell-warn-dot"
-          />
-        )}
-      </div>
-    );
-  };
+  const strategyHint =
+    DISPATCH_STRATEGY_OPTIONS.find((o) => o.value === strategy)?.description ?? "";
 
   return (
     <section
       id="settings-capability-matrix-section"
-      data-testid="settings-capability-matrix-card"
-      className={isCompact ? "space-y-3" : "gs-matrix-card gs-squircle"}
+      data-testid="capability-matrix-panel"
+      className="gs-pool-card gs-squircle"
       data-highlighted={highlighted ? "true" : "false"}
     >
-      {isCompact ? (
-        <>
-          <div className="gs-matrix-card gs-squircle">
-            {toolbar}
-            {sandboxBarNode}
-            {renderUndoBanner()}
+      {/* 顶部标题与调度策略 */}
+      <div className="gs-pool-head">
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex items-center gap-2">
+            <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-[var(--gs-text-strong)]">
+              模型池与调度
+            </h2>
+            <span className="gs-pool-count-pill">
+              {modelPool.entries.length} 个模型
+            </span>
           </div>
+          <p className="text-[11px] text-[var(--gs-text-muted)]">
+            {strategyHint}
+          </p>
+        </div>
 
-          <div className="gs-matrix-mobile-list" data-testid="matrix-mobile-list">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-medium text-[var(--gs-text-muted)] shrink-0">
+              调度策略
+            </span>
+            <div
+              role="group"
+              aria-label="调度策略"
+              data-testid="dispatch-strategy-segmented"
+              className="gs-pool-segmented"
+            >
+              {DISPATCH_STRATEGY_OPTIONS.map((opt) => {
+                const active = opt.value === strategy;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    data-testid={`dispatch-strategy-${opt.value}`}
+                    data-active={active ? "true" : "false"}
+                    aria-pressed={active}
+                    disabled={!canManage}
+                    onClick={() => handleStrategyChange(opt.value)}
+                    className="gs-pool-seg-btn"
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 试测调度沙盒 */}
+      {sandboxOpen && (
+        <DispatchTagSandboxBar
+          activeScenarioId={activeScenarioId}
+          simulated429RowKey={preview?.simulated429RowKey ?? null}
+          decision={preview?.decision ?? null}
+          providers={providers}
+          providerSummaries={providerSummaries}
+          onSelectScenario={(sc) => setActiveScenarioId(sc.id)}
+          onOpenPicker={onOpenPicker}
+        />
+      )}
+
+      {/* 5 列简洁模型池表格 */}
+      <div className="gs-pool-table-wrap">
+        <table className="gs-pool-table" data-testid="model-pool-table">
+          <thead>
+            <tr>
+              <th className="gs-pool-th gs-pool-th-rank">优先级</th>
+              <th className="gs-pool-th gs-pool-th-model">模型</th>
+              <th className="gs-pool-th gs-pool-th-caps">支持能力</th>
+              <th className="gs-pool-th gs-pool-th-tier">推荐档位</th>
+              <th className="gs-pool-th gs-pool-th-actions">操作</th>
+            </tr>
+          </thead>
+          <tbody>
             {modelPool.entries.map((entry, idx) => {
               const rowKey = makePoolRowKey(entry.providerId, entry.modelId);
               const meta = resolveModelRowMeta(entry, providers, providerSummaries);
-              const rowPrev = preview?.rowStateByKey.get(rowKey);
-              const isCooled = activeCooldownKeys.has(meta.poolKey);
+              const display = resolveRowDisplayState(
+                entry,
+                meta.cliCapabilities,
+                meta.model,
+              );
+              const isCooled =
+                activeCooldownKeys.has(meta.poolKey) ||
+                preview?.simulated429RowKey === rowKey;
+              const previewState = preview?.rowStateByKey.get(rowKey);
+              const isMediaOnly = display.roleTier === "media_only";
+              const isPinned =
+                modelPool.pinnedCoordinator &&
+                makePoolRowKey(
+                  modelPool.pinnedCoordinator.providerId,
+                  modelPool.pinnedCoordinator.modelId,
+                ) === rowKey;
+
+              const capBadges: Array<{ key: string; label: string; sub?: string; icon: "eye" | "image" | "video" }> = [];
+              if (display.supported.vision !== "none") {
+                capBadges.push({
+                  key: "vision",
+                  label: "视觉",
+                  sub: display.supported.vision === "native" ? "原生" : "路径",
+                  icon: "eye",
+                });
+              }
+              if (display.supported.imageGeneration !== "none") {
+                capBadges.push({
+                  key: "image_generation",
+                  label: "图像生成",
+                  sub: display.supported.imageGeneration === "native_model" ? "原生" : "CLI",
+                  icon: "image",
+                });
+              }
+              if (display.supported.videoGeneration !== "none") {
+                capBadges.push({
+                  key: "video_generation",
+                  label: "视频生成",
+                  sub: display.supported.videoGeneration === "native_model" ? "原生" : "CLI",
+                  icon: "video",
+                });
+              }
 
               return (
-                <article
+                <tr
                   key={rowKey}
-                  data-testid={`matrix-mobile-card-${entry.providerId}::${entry.modelId}`}
+                  data-testid={`pool-row-${entry.providerId}::${entry.modelId}`}
                   data-preview={
-                    rowPrev && rowPrev.kind !== "idle" ? rowPrev.kind : undefined
+                    preview?.simulated429RowKey === rowKey
+                      ? "cooled"
+                      : previewState?.kind ?? "idle"
                   }
-                  className="gs-matrix-mobile-card"
+                  data-dragging={draggingIdx === idx ? "true" : "false"}
+                  data-drop-target={dropTargetIdx === idx ? "true" : "false"}
+                  className="gs-pool-row"
+                  draggable={canManage}
+                  onDragStart={(ev) => {
+                    if (!canManage) return;
+                    setDraggingIdx(idx);
+                    ev.dataTransfer.effectAllowed = "move";
+                    ev.dataTransfer.setData("text/plain", String(idx));
+                  }}
+                  onDragOver={(ev) => {
+                    if (draggingIdx === null || draggingIdx === idx) return;
+                    ev.preventDefault();
+                    setDropTargetIdx(idx);
+                  }}
+                  onDragLeave={() => {
+                    if (dropTargetIdx === idx) setDropTargetIdx(null);
+                  }}
+                  onDrop={(ev) => {
+                    ev.preventDefault();
+                    if (draggingIdx !== null && draggingIdx !== idx) {
+                      handleMoveRow(draggingIdx, idx);
+                    }
+                    setDraggingIdx(null);
+                    setDropTargetIdx(null);
+                  }}
+                  onDragEnd={() => {
+                    setDraggingIdx(null);
+                    setDropTargetIdx(null);
+                  }}
                 >
-                  <div className="flex items-start justify-between gap-2 min-w-0">
-                    <div className="min-w-0 flex-1">
+                  {/* 1. 优先级 */}
+                  <td className="gs-pool-td gs-pool-td-rank" data-label="优先级">
+                    <div className="gs-pool-rank-cell">
+                      <span className="gs-pool-drag-grip" aria-hidden="true">
+                        <DragGripGlyph />
+                      </span>
+                      <span className="gs-pool-rank-num">#{idx + 1}</span>
+                    </div>
+                  </td>
+
+                  {/* 2. 模型 */}
+                  <td className="gs-pool-td gs-pool-td-model" data-label="模型">
+                    <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="gs-matrix-rank-num">#{idx + 1}</span>
-                        <StatusDot
-                          tone={!meta.available ? "neutral" : isCooled ? "warning" : "success"}
-                          size={6}
-                        />
-                        <span className="gs-matrix-model-name truncate">
+                        <span className="gs-pool-model-name truncate">
                           {meta.displayName}
                         </span>
-                        {rowPrev?.kind === "primary" && (
-                          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold tabular-nums text-[var(--brand,var(--gs-accent-text))]">
-                            <StatusDot tone="accent" size={6} />
-                            <span>#1 首选</span>
+                        {isPinned && (
+                          <span className="gs-pool-mini-tag">主管</span>
+                        )}
+                        {display.freeTierLimited && (
+                          <span className="gs-pool-mini-tag">免费受限</span>
+                        )}
+                        {isCooled && (
+                          <span className="gs-pool-mini-tag" data-tone="warning">
+                            <StatusDot tone="warning" size={5} />
+                            <span>
+                              {preview?.simulated429RowKey === rowKey
+                                ? "模拟 429"
+                                : "冷却中"}
+                            </span>
                           </span>
                         )}
-                        {rowPrev?.kind === "fallback" && (
-                          <span className="shrink-0 text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                            #{rowPrev.rank} 回退
+                        {previewState?.kind === "primary" && (
+                          <span className="gs-pool-hit-pill">命中</span>
+                        )}
+                        {previewState?.kind === "fallback" && (
+                          <span className="gs-pool-mini-tag">
+                            顺延 #{previewState.rank}
                           </span>
                         )}
                       </div>
-                      <div className="gs-matrix-model-meta pl-6">
+                      <div className="gs-pool-model-meta">
                         <span>{meta.cliShort}</span>
                         {meta.contextLabel && <span>· {meta.contextLabel}</span>}
-                        {entry.isFreeTierHint && <span>· 免费</span>}
-                        {isCooled && (
-                          <span className="inline-flex items-center gap-1 text-[var(--warning,var(--gs-warning))]">
-                            <span aria-hidden="true" className="text-[var(--muted-foreground,var(--gs-text-muted))]">·</span>
-                            <StatusDot tone="warning" size={6} />
-                            <span>冷却中</span>
-                          </span>
-                        )}
-                        {rowPrev?.kind === "skipped" && rowPrev.skipShortLabel && (
-                          <span className="inline-flex items-center gap-1 text-[var(--warning,var(--gs-warning))]" data-kind="skipped">
-                            <span aria-hidden="true" className="text-[var(--muted-foreground,var(--gs-text-muted))]">·</span>
-                            <StatusDot tone="warning" size={6} />
-                            <span>{rowPrev.skipShortLabel}</span>
+                        {entry.defaultEffort && <span>· {entry.defaultEffort}</span>}
+                        {previewState?.kind === "skipped" && previewState.skipShortLabel && (
+                          <span className="text-[var(--gs-text-muted)]">
+                            · {previewState.skipShortLabel}
                           </span>
                         )}
                       </div>
                     </div>
+                  </td>
 
-                    <div className="flex items-center shrink-0">
+                  {/* 3. 支持能力 */}
+                  <td className="gs-pool-td gs-pool-td-caps" data-label="支持能力">
+                    <button
+                      type="button"
+                      data-testid={`pool-caps-btn-${entry.providerId}::${entry.modelId}`}
+                      disabled={!canManage}
+                      onClick={(ev) => {
+                        setActiveCaps({
+                          providerId: entry.providerId,
+                          modelId: entry.modelId,
+                          modelLabel: meta.displayName,
+                          anchorRect: ev.currentTarget.getBoundingClientRect(),
+                        });
+                      }}
+                      className="gs-pool-caps-trigger"
+                      aria-label={`编辑 ${meta.displayName} 支持能力`}
+                    >
+                      {capBadges.length > 0 ? (
+                        capBadges.map((b) => (
+                          <span key={b.key} className="gs-pool-cap-badge">
+                            <StudioIcon name={b.icon} size="xs" />
+                            <span>{b.label}</span>
+                            {b.sub && (
+                              <span className="gs-pool-cap-sub">{b.sub}</span>
+                            )}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="gs-pool-cap-text-only">文本 · 代码</span>
+                      )}
+                    </button>
+                  </td>
+
+                  {/* 4. 推荐档位 */}
+                  <td className="gs-pool-td gs-pool-td-tier" data-label="推荐档位">
+                    {isMediaOnly ? (
+                      <span
+                        data-testid={`pool-tier-media-only-${entry.providerId}::${entry.modelId}`}
+                        className="gs-pool-media-only-badge"
+                      >
+                        专用媒体
+                      </span>
+                    ) : (
+                      <StudioSelect
+                        testId={`pool-tier-select-${entry.providerId}::${entry.modelId}`}
+                        ariaLabel={`${meta.displayName} 推荐档位`}
+                        size="sm"
+                        value={display.roleTier}
+                        disabled={!canManage}
+                        options={ROLE_TIER_SELECT_OPTIONS.map((o) => ({
+                          value: o.value,
+                          label: o.label,
+                          hint: o.hint,
+                        }))}
+                        onChange={(val) => {
+                          onChangeModelPool(
+                            setEntryRoleTier(
+                              modelPool,
+                              entry.providerId,
+                              entry.modelId,
+                              val as ModelRoleTier,
+                              meta.cliCapabilities,
+                            ),
+                          );
+                        }}
+                        className="w-[96px]"
+                      />
+                    )}
+                  </td>
+
+                  {/* 5. 操作 */}
+                  <td className="gs-pool-td gs-pool-td-actions" data-label="操作">
+                    <div className="gs-pool-actions-cell">
                       <button
                         type="button"
-                        disabled={!canManage || idx === 0}
                         aria-label={`上移 ${meta.displayName}`}
-                        data-testid={`matrix-move-up-${idx}`}
-                        onClick={() =>
-                          onChangeModelPool(reorderMatrixRow(modelPool, idx, idx - 1))
-                        }
-                        className="gs-matrix-mobile-action"
+                        data-testid={`pool-move-up-${entry.providerId}::${entry.modelId}`}
+                        disabled={!canManage || idx === 0}
+                        onClick={() => handleMoveRow(idx, idx - 1)}
+                        className="gs-pool-icon-btn"
                       >
                         <StudioIcon name="arrow-up" size="xs" />
                       </button>
                       <button
                         type="button"
-                        disabled={!canManage || idx === modelPool.entries.length - 1}
                         aria-label={`下移 ${meta.displayName}`}
-                        data-testid={`matrix-move-down-${idx}`}
-                        onClick={() =>
-                          onChangeModelPool(reorderMatrixRow(modelPool, idx, idx + 1))
-                        }
-                        className="gs-matrix-mobile-action"
+                        data-testid={`pool-move-down-${entry.providerId}::${entry.modelId}`}
+                        disabled={!canManage || idx === modelPool.entries.length - 1}
+                        onClick={() => handleMoveRow(idx, idx + 1)}
+                        className="gs-pool-icon-btn"
                       >
                         <StudioIcon name="arrow-down" size="xs" />
                       </button>
                       <button
                         type="button"
-                        aria-label={`更多操作：${meta.displayName}`}
-                        data-testid={`matrix-row-more-${idx}`}
-                        onClick={(e) => {
-                          rowMenuAnchorRef.current = e.currentTarget;
+                        aria-label={`${meta.displayName} 更多操作`}
+                        data-testid={`pool-row-menu-${entry.providerId}::${entry.modelId}`}
+                        disabled={!canManage}
+                        onClick={(ev) => {
+                          rowMenuAnchorRef.current = ev.currentTarget;
                           setRowMenu({
                             entry,
                             modelLabel: meta.displayName,
-                            anchorEl: e.currentTarget,
+                            anchorEl: ev.currentTarget,
                           });
                         }}
-                        className="gs-matrix-mobile-action"
+                        className="gs-pool-icon-btn"
                       >
                         <StudioIcon name="more-horizontal" size="xs" />
                       </button>
                     </div>
-                  </div>
-
-                  <div className="gs-matrix-mobile-grid">
-                    {columns.map((col) => {
-                      const val = entry.cells[col.id] ?? null;
-                      return (
-                        <button
-                          key={col.id}
-                          type="button"
-                          disabled={!canManage}
-                          data-testid={`matrix-cell-${entry.providerId}::${entry.modelId}::${col.id}`}
-                          data-tier={val ?? "none"}
-                          onClick={(e) =>
-                            openCellEditor(e.currentTarget, entry, meta.displayName, col)
-                          }
-                          className="gs-matrix-mobile-tile !border-0"
-                        >
-                          <span className="text-[11px] text-[var(--gs-text-muted)] truncate w-full">
-                            {col.label}
-                          </span>
-                          <span
-                            className={`text-[12px] font-semibold leading-none ${
-                              val === "high"
-                                ? "text-[var(--gs-accent-text)]"
-                                : val === "medium"
-                                  ? "text-[var(--gs-text-strong)]"
-                                  : val === "low"
-                                    ? "text-[var(--gs-text-secondary)]"
-                                    : "text-[var(--gs-text-subtle)]"
-                            }`}
-                          >
-                            {formatDifficultyShort(val)}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </article>
+                  </td>
+                </tr>
               );
             })}
-          </div>
-        </>
-      ) : (
-        <>
-          {toolbar}
-          {sandboxBarNode}
+          </tbody>
+        </table>
+      </div>
 
-          <div className="gs-matrix-scroll">
-            <table className="gs-matrix-table" data-testid="matrix-desktop-table">
-              <thead>
-                <tr>
-                  <th className="gs-matrix-th gs-matrix-th-rank">顺序</th>
-                  <th className="gs-matrix-th gs-matrix-th-model">模型</th>
-                  {columns.map((col) => (
-                    <th
-                      key={col.id}
-                      className="gs-matrix-th gs-matrix-th-cap"
-                      title={col.description}
-                    >
-                      <span className="inline-flex items-center justify-center">
-                        <span>{col.label}</span>
-                        {!col.isCore && canManage && (
-                          <button
-                            type="button"
-                            data-testid={`matrix-delete-col-${col.id}`}
-                            aria-label={`删除自定义列 ${col.label}`}
-                            title={`删除列「${col.label}」并同步清理单元格`}
-                            onClick={() =>
-                              onChangeModelPool(removeCustomColumn(modelPool, col.id))
-                            }
-                            className="gs-matrix-col-remove"
-                          >
-                            <StudioIcon name="close" size="xs" />
-                          </button>
-                        )}
-                      </span>
-                    </th>
-                  ))}
-                  <th className="gs-matrix-th gs-matrix-th-actions">操作</th>
-                </tr>
-              </thead>
-
-              <tbody>
-                {modelPool.entries.map((entry, idx) => {
-                  const rowKey = makePoolRowKey(entry.providerId, entry.modelId);
-                  const meta = resolveModelRowMeta(entry, providers, providerSummaries);
-                  const rowPrev = preview?.rowStateByKey.get(rowKey);
-                  const isCooled = activeCooldownKeys.has(meta.poolKey);
-
-                  return (
-                    <tr
-                      key={rowKey}
-                      data-testid={`matrix-row-${entry.providerId}::${entry.modelId}`}
-                      data-row-index={idx}
-                      data-dragging={draggingIdx === idx ? "true" : undefined}
-                      data-drop-target={
-                        dropTargetIdx === idx && draggingIdx !== null && draggingIdx !== idx
-                          ? "true"
-                          : undefined
-                      }
-                      data-preview={
-                        rowPrev && rowPrev.kind !== "idle" ? rowPrev.kind : undefined
-                      }
-                      draggable={canManage}
-                      onDragStart={(e) => {
-                        if (!canManage) return;
-                        setDraggingIdx(idx);
-                        e.dataTransfer.effectAllowed = "move";
-                        e.dataTransfer.setData("text/plain", String(idx));
-                      }}
-                      onDragOver={(e) => {
-                        if (draggingIdx === null) return;
-                        e.preventDefault();
-                        e.dataTransfer.dropEffect = "move";
-                        if (dropTargetIdx !== idx) setDropTargetIdx(idx);
-                      }}
-                      onDragLeave={() => {
-                        if (dropTargetIdx === idx) setDropTargetIdx(null);
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        const fromRaw = draggingIdx ?? Number(e.dataTransfer.getData("text/plain"));
-                        if (Number.isInteger(fromRaw) && fromRaw !== idx) {
-                          onChangeModelPool(reorderMatrixRow(modelPool, fromRaw, idx));
-                        }
-                        setDraggingIdx(null);
-                        setDropTargetIdx(null);
-                      }}
-                      onDragEnd={() => {
-                        setDraggingIdx(null);
-                        setDropTargetIdx(null);
-                      }}
-                      className="gs-matrix-row"
-                    >
-                      <td className="gs-matrix-td-rank">
-                        <div className="gs-matrix-rank-wrap">
-                          <span
-                            className="gs-matrix-drag-grip"
-                            title={canManage ? "拖拽调整偏好顺位" : undefined}
-                          >
-                            <DragGripGlyph />
-                          </span>
-                          <span className="gs-matrix-rank-num">#{idx + 1}</span>
-                        </div>
-                      </td>
-
-                      <td className="gs-matrix-td-model">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span
-                              className="inline-flex shrink-0 items-center"
-                              title={
-                                !meta.available
-                                  ? "CLI 离线"
-                                  : isCooled
-                                    ? "额度池冷却中"
-                                    : "CLI 可用"
-                              }
-                            >
-                              <StatusDot
-                                tone={!meta.available ? "neutral" : isCooled ? "warning" : "success"}
-                                size={6}
-                              />
-                            </span>
-                            <span className="gs-matrix-model-name truncate">
-                              {meta.displayName}
-                            </span>
-                            {rowPrev?.kind === "primary" && (
-                              <span
-                                data-testid={`matrix-row-preview-badge-${idx}`}
-                                data-kind="primary"
-                                className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold tabular-nums text-[var(--brand,var(--gs-accent-text))]"
-                              >
-                                <StatusDot tone="accent" size={6} />
-                                <span>#1 首选</span>
-                              </span>
-                            )}
-                            {rowPrev?.kind === "fallback" && (
-                              <span
-                                data-testid={`matrix-row-preview-badge-${idx}`}
-                                data-kind="fallback"
-                                className="shrink-0 text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-secondary))]"
-                              >
-                                #{rowPrev.rank} 回退
-                              </span>
-                            )}
-                          </div>
-                          <div className="gs-matrix-model-meta pl-3">
-                            <span>{meta.cliShort}</span>
-                            {meta.contextLabel && <span>· {meta.contextLabel}</span>}
-                            {meta.meta.fastLowCost && <span>· 轻量</span>}
-                            {entry.isFreeTierHint && <span>· 免费</span>}
-                            {isCooled && (
-                              <span className="inline-flex items-center gap-1 text-[var(--warning,var(--gs-warning))]">
-                                <span aria-hidden="true" className="text-[var(--muted-foreground,var(--gs-text-muted))]">·</span>
-                                <StatusDot tone="warning" size={6} />
-                                <span>冷却中</span>
-                              </span>
-                            )}
-                            {rowPrev?.kind === "skipped" && rowPrev.skipShortLabel && (
-                              <span
-                                title={rowPrev.skipDetail}
-                                data-kind="skipped"
-                                className="inline-flex items-center gap-1 text-[var(--warning,var(--gs-warning))]"
-                              >
-                                <span aria-hidden="true" className="text-[var(--muted-foreground,var(--gs-text-muted))]">·</span>
-                                <StatusDot tone="warning" size={6} />
-                                <span>{rowPrev.skipShortLabel}</span>
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-
-                      {columns.map((col) => (
-                        <td key={col.id} className="gs-matrix-td-cell">
-                          {renderCellButton(entry, meta.displayName, col, meta)}
-                        </td>
-                      ))}
-
-                      <td className="gs-matrix-td-actions">
-                        <div className="gs-matrix-row-actions">
-                          <button
-                            type="button"
-                            disabled={!canManage || idx === 0}
-                            aria-label={`上移 ${meta.displayName}`}
-                            data-testid={`matrix-move-up-${idx}`}
-                            onClick={() =>
-                              onChangeModelPool(reorderMatrixRow(modelPool, idx, idx - 1))
-                            }
-                            className="gs-matrix-action-btn"
-                            title="上移"
-                          >
-                            <StudioIcon name="arrow-up" size="xs" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!canManage || idx === modelPool.entries.length - 1}
-                            aria-label={`下移 ${meta.displayName}`}
-                            data-testid={`matrix-move-down-${idx}`}
-                            onClick={() =>
-                              onChangeModelPool(reorderMatrixRow(modelPool, idx, idx + 1))
-                            }
-                            className="gs-matrix-action-btn"
-                            title="下移"
-                          >
-                            <StudioIcon name="arrow-down" size="xs" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`更多操作：${meta.displayName}`}
-                            data-testid={`matrix-row-more-${idx}`}
-                            onClick={(e) => {
-                              rowMenuAnchorRef.current = e.currentTarget;
-                              setRowMenu({
-                                entry,
-                                modelLabel: meta.displayName,
-                                anchorEl: e.currentTarget,
-                              });
-                            }}
-                            className="gs-matrix-action-btn"
-                            title="更多操作"
-                          >
-                            <StudioIcon name="more-horizontal" size="xs" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {renderUndoBanner()}
-        </>
-      )}
-
-      {/* 单元格 4 项轻量选择器 / 移动端 ActionSheet */}
-      <MatrixCellPopover
-        open={Boolean(activePopover)}
-        anchorRect={activePopover?.anchorRect ?? null}
-        modelLabel={activePopover?.modelLabel ?? ""}
-        columnLabel={activePopover?.columnLabel ?? ""}
-        value={activePopover?.value ?? null}
-        disabled={!canManage}
-        onSelect={(nextDiff) => {
-          if (!activePopover) return;
-          onChangeModelPool(
-            setMatrixCell(
-              modelPool,
-              activePopover.providerId,
-              activePopover.modelId,
-              activePopover.columnId,
-              nextDiff,
-            ),
-          );
-        }}
-        onClose={() => setActivePopover(null)}
-      />
-
-      {/* 行尾 ⋯ 菜单（桌面 Menu / 移动端 ActionSheet） */}
-      {isCompact ? (
-        <ActionSheet
-          open={Boolean(rowMenu)}
-          title={rowMenu?.modelLabel ?? "模型操作"}
-          items={rowMenuItems}
-          onClose={() => setRowMenu(null)}
-          testId="matrix-row-menu"
-        />
-      ) : (
-        <Menu
-          open={Boolean(rowMenu)}
-          items={rowMenuItems}
-          anchorRef={rowMenuAnchorRef}
-          align="end"
-          ariaLabel={rowMenu?.modelLabel ?? "模型操作"}
-          testId="matrix-row-menu"
-          onClose={() => setRowMenu(null)}
+      {/* 支持能力二元纠偏弹层 */}
+      {activeCaps && activeCapsEntry && activeCapsDisplay && (
+        <MatrixCellPopover
+          open={Boolean(activeCaps)}
+          anchorRect={activeCaps.anchorRect}
+          modelLabel={activeCaps.modelLabel}
+          supported={activeCapsDisplay.supported}
+          hasOverride={Boolean(
+            activeCapsEntry.capabilities &&
+              Object.keys(activeCapsEntry.capabilities).length > 0,
+          )}
+          disabled={!canManage}
+          onToggleCap={(capKey: BinaryCapKey, nextEnabled: boolean) => {
+            onChangeModelPool(
+              setEntryBinaryCapability(
+                modelPool,
+                activeCapsEntry.providerId,
+                activeCapsEntry.modelId,
+                capKey,
+                nextEnabled,
+                activeCapsMeta?.cliCapabilities ?? [],
+              ),
+            );
+          }}
+          onResetAuto={() => {
+            onChangeModelPool(
+              resetEntryBinaryCapabilities(
+                modelPool,
+                activeCapsEntry.providerId,
+                activeCapsEntry.modelId,
+                activeCapsMeta?.model ?? {
+                  id: activeCapsEntry.modelId,
+                  name: activeCaps.modelLabel,
+                },
+                activeCapsMeta?.cliCapabilities ?? [],
+              ),
+            );
+          }}
+          onClose={() => setActiveCaps(null)}
         />
       )}
 
-      {/* 隐藏技术属性编辑弹窗 */}
-      {activeMetaEntry && (
+      {/* 行操作菜单（桌面 Menu + 紧凑视口 ActionSheet 由 Menu 内部统一处理） */}
+      {rowMenu && (
+        isCompact ? (
+          <ActionSheet
+            open={Boolean(rowMenu)}
+            onClose={() => setRowMenu(null)}
+            title={rowMenu.modelLabel}
+            items={rowMenuItems.map((item) => ({
+              id: item.id,
+              label: item.label,
+              tone: item.tone,
+              disabled: item.disabled,
+              onSelect: item.onSelect,
+            }))}
+          />
+        ) : (
+          <Menu
+            open={Boolean(rowMenu)}
+            anchorRef={rowMenuAnchorRef}
+            onClose={() => setRowMenu(null)}
+            items={rowMenuItems}
+          />
+        )
+      )}
+
+      {/* 上下文上限弹窗 */}
+      {contextModalEntry && (
         <Dialog
-          open={Boolean(activeMetaEntry)}
+          open={Boolean(contextModalEntry)}
           size="sm"
-          title="技术属性"
-          description={resolveModelRowMeta(activeMetaEntry, providers, providerSummaries).displayName}
-          testId="matrix-meta-dialog"
-          onClose={() => setMetaModalEntry(null)}
+          title="编辑上下文上限"
+          description={contextModalEntry.modelId}
+          onClose={() => setContextModalEntry(null)}
         >
-          {(() => {
-            const metaInfo = resolveModelRowMeta(
-              activeMetaEntry,
-              providers,
-              providerSummaries,
-            );
-            const eff = metaInfo.meta;
-            return (
-              <div className="space-y-3 text-xs">
-                <div className="flex items-center justify-between gap-3 py-1">
-                  <div>
-                    <div className="font-medium text-[var(--gs-text)]">工具调用（MCP）</div>
-                    <div className="text-[11px] text-[var(--gs-text-muted)]">
-                      总控协调与编码任务通常需要此能力
-                    </div>
-                  </div>
-                  <SettingsSwitch
-                    testId="matrix-meta-tool-calling"
-                    ariaLabel="工具调用"
-                    checked={eff.toolCalling}
-                    disabled={!canManage}
-                    onChange={(checked) =>
-                      onChangeModelPool(
-                        updateMatrixRowMeta(
-                          modelPool,
-                          activeMetaEntry.providerId,
-                          activeMetaEntry.modelId,
-                          { toolCalling: checked },
-                        ),
-                      )
-                    }
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-3 py-1">
-                  <div>
-                    <div className="font-medium text-[var(--gs-text)]">长上下文偏好</div>
-                    <div className="text-[11px] text-[var(--gs-text-muted)]">
-                      大上下文请求（≥150K Token）优先选用
-                    </div>
-                  </div>
-                  <SettingsSwitch
-                    testId="matrix-meta-long-context"
-                    ariaLabel="长上下文偏好"
-                    checked={eff.longContext}
-                    disabled={!canManage}
-                    onChange={(checked) =>
-                      onChangeModelPool(
-                        updateMatrixRowMeta(
-                          modelPool,
-                          activeMetaEntry.providerId,
-                          activeMetaEntry.modelId,
-                          { longContext: checked },
-                        ),
-                      )
-                    }
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-3 py-1">
-                  <div>
-                    <div className="font-medium text-[var(--gs-text)]">轻量快速</div>
-                    <div className="text-[11px] text-[var(--gs-text-muted)]">
-                      「省流优先」倾向下同难度带优先排前
-                    </div>
-                  </div>
-                  <SettingsSwitch
-                    testId="matrix-meta-fast-low-cost"
-                    ariaLabel="轻量快速"
-                    checked={eff.fastLowCost}
-                    disabled={!canManage}
-                    onChange={(checked) =>
-                      onChangeModelPool(
-                        updateMatrixRowMeta(
-                          modelPool,
-                          activeMetaEntry.providerId,
-                          activeMetaEntry.modelId,
-                          { fastLowCost: checked },
-                        ),
-                      )
-                    }
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-3 border-t border-[var(--gs-hairline)] pt-3">
-                  <div>
-                    <div className="font-medium text-[var(--gs-text)]">上下文上限（K）</div>
-                    <div className="text-[11px] text-[var(--gs-text-muted)]">
-                      留空跟随自动识别
-                    </div>
-                  </div>
-                  <input
-                    type="number"
-                    min={1}
-                    max={10000}
-                    data-testid="matrix-meta-context-k"
-                    value={
-                      activeMetaEntry.meta?.contextWindowK !== undefined &&
-                      activeMetaEntry.meta?.contextWindowK !== null
-                        ? String(activeMetaEntry.meta.contextWindowK)
-                        : eff.contextWindowK
-                          ? String(eff.contextWindowK)
-                          : ""
-                    }
-                    onChange={(e) => {
-                      const raw = e.target.value.trim();
-                      if (!raw) {
-                        onChangeModelPool(
-                          updateMatrixRowMeta(
-                            modelPool,
-                            activeMetaEntry.providerId,
-                            activeMetaEntry.modelId,
-                            { contextWindowK: null },
-                          ),
-                        );
-                        return;
-                      }
-                      const num = Math.trunc(Number(raw));
-                      if (Number.isFinite(num) && num >= 1 && num <= 10000) {
-                        onChangeModelPool(
-                          updateMatrixRowMeta(
-                            modelPool,
-                            activeMetaEntry.providerId,
-                            activeMetaEntry.modelId,
-                            { contextWindowK: num },
-                          ),
-                        );
-                      }
-                    }}
-                    className="gs-input h-8 w-24 rounded-lg px-2.5 text-right tabular-nums text-base sm:text-xs"
-                  />
-                </div>
-              </div>
-            );
-          })()}
+          <div className="space-y-3 py-1">
+            <StudioSelect
+              ariaLabel="上下文窗口上限"
+              value={
+                contextModalEntry.meta?.contextWindowK
+                  ? String(contextModalEntry.meta.contextWindowK)
+                  : ""
+              }
+              options={CONTEXT_OPTIONS}
+              onChange={(raw) => {
+                const parsed = raw ? Number.parseInt(raw, 10) : null;
+                onChangeModelPool(
+                  updateMatrixRowMeta(
+                    modelPool,
+                    contextModalEntry.providerId,
+                    contextModalEntry.modelId,
+                    {
+                      ...(contextModalEntry.meta ?? {}),
+                      contextWindowK:
+                        parsed && Number.isFinite(parsed) ? parsed : null,
+                    },
+                  ),
+                );
+                setContextModalEntry(null);
+              }}
+              className="w-full"
+            />
+          </div>
         </Dialog>
       )}
 
       {/* 默认推理强度弹窗 */}
-      {activeEffortEntry && (
-        <Dialog
-          open={Boolean(activeEffortEntry)}
-          size="sm"
-          title="默认推理强度"
-          description={resolveModelRowMeta(activeEffortEntry, providers, providerSummaries).displayName}
-          testId="matrix-effort-dialog"
-          onClose={() => setEffortModalEntry(null)}
-        >
-          {(() => {
-            const metaInfo = resolveModelRowMeta(
-              activeEffortEntry,
-              providers,
-              providerSummaries,
-            );
-            const efforts = metaInfo.model?.supportedEfforts ?? [];
-            const cur = activeEffortEntry.defaultEffort ?? "";
-            return (
-              <div className="space-y-1.5">
-                <button
-                  type="button"
-                  data-testid="matrix-effort-option-auto"
-                  onClick={() => {
-                    onChangeModelPool(
-                      updateMatrixRowEffort(
-                        modelPool,
-                        activeEffortEntry.providerId,
-                        activeEffortEntry.modelId,
-                        null,
-                      ),
-                    );
-                    setEffortModalEntry(null);
-                  }}
-                  className="gs-picker-row !min-h-[40px]"
-                  data-selected={!cur ? "true" : "false"}
-                >
-                  <span className="flex-1 text-xs font-medium text-[var(--gs-text-strong)]">
-                    跟随任务难度自动对齐
-                  </span>
-                  {!cur && <StudioIcon name="check" size="xs" />}
-                </button>
-                {efforts.map((opt) => {
-                  const selected = cur.toLowerCase() === opt.value.toLowerCase();
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      data-testid={`matrix-effort-option-${opt.value}`}
-                      onClick={() => {
-                        onChangeModelPool(
-                          updateMatrixRowEffort(
-                            modelPool,
-                            activeEffortEntry.providerId,
-                            activeEffortEntry.modelId,
-                            opt.value,
-                          ),
-                        );
-                        setEffortModalEntry(null);
-                      }}
-                      className="gs-picker-row !min-h-[40px]"
-                      data-selected={selected ? "true" : "false"}
-                    >
-                      <span className="flex-1 text-xs font-medium text-[var(--gs-text-strong)]">
-                        {opt.name || opt.value}
-                      </span>
-                      <span className="font-mono text-[11px] text-[var(--gs-text-muted)]">
-                        {opt.value}
-                      </span>
-                      {selected && <StudioIcon name="check" size="xs" />}
-                    </button>
+      {effortModalEntry && (() => {
+        const rm = resolveModelRowMeta(effortModalEntry, providers, providerSummaries);
+        const options = [
+          { value: "", label: "跟随模型默认" },
+          ...(rm.model?.supportedEfforts ?? []).map((opt) => ({
+            value: opt.value,
+            label: opt.name || opt.value,
+          })),
+        ];
+        return (
+          <Dialog
+            open={Boolean(effortModalEntry)}
+            testId="pool-effort-dialog"
+            size="sm"
+            title="默认推理强度"
+            description={rm.displayName}
+            onClose={() => setEffortModalEntry(null)}
+          >
+            <div className="space-y-3 py-1">
+              <StudioSelect
+                testId="pool-effort-select"
+                ariaLabel="默认推理强度"
+                value={effortModalEntry.defaultEffort ?? ""}
+                options={options}
+                onChange={(val) => {
+                  onChangeModelPool(
+                    updateMatrixRowEffort(
+                      modelPool,
+                      effortModalEntry.providerId,
+                      effortModalEntry.modelId,
+                      val || null,
+                    ),
                   );
-                })}
-              </div>
-            );
-          })()}
-        </Dialog>
-      )}
+                  setEffortModalEntry(null);
+                }}
+                className="w-full"
+              />
+            </div>
+          </Dialog>
+        );
+      })()}
     </section>
   );
 }

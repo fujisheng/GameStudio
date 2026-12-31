@@ -304,8 +304,8 @@ describe("Wave 2A: Dead-letter fast-fail, explore downgrade, summary_md SQL fix,
     const payload = JSON.parse(evRow!.payload_json) as {
       dispatchDecision?: { selectionSource?: string; degradedFrom?: { reasonCode?: string } };
     };
-    expect(payload.dispatchDecision?.selectionSource).toBe("matrix_downgrade_fallback");
-    expect(payload.dispatchDecision?.degradedFrom?.reasonCode).toBe("matrix_downgrade_fallback");
+    expect(payload.dispatchDecision?.selectionSource).toBe("model_pool_dispatch");
+    expect(payload.dispatchDecision?.degradedFrom).toBeFalsy();
 
     // Case 3: launch_assignment & bot_turn dead-letter handlers
     const createdTicket = server.schedulingOrchestrator.engine.createDirectTicketForItem({

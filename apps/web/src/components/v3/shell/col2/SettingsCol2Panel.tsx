@@ -176,7 +176,7 @@ export function SettingsCol2Panel({
                       />
                     }
                     title={item.label}
-                    meta={item.id === "models" ? "模型池与能力矩阵" : undefined}
+                    meta={item.id === "models" ? "模型池与调度" : undefined}
                     onClick={() => {
                       clearSettingsAnchorId?.();
                       onSearchQueryChange("");

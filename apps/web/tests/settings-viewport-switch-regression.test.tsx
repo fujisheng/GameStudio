@@ -62,13 +62,7 @@ describe("Settings viewport scroll-up collapse regression (sr-only containing bl
     );
 
     await user.click(screen.getByTestId("settings-global-dispatch-prefs-toggle"));
-    for (const id of [
-      "settings-failover-strict-floor",
-      "settings-failover-upward-borrow",
-      "settings-failover-prefer-same-cli",
-      "settings-failover-cross-cli",
-      "settings-failover-429-cooldown",
-    ]) {
+    for (const id of ["settings-relay-auto-failover-toggle"]) {
       const input = await screen.findByTestId(id);
       const label = input.closest("label");
       expect(label).not.toBeNull();

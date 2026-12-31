@@ -151,6 +151,10 @@ export function resolveIntegratorTarget(
     goalMd: input.ticket.mandate,
     attemptNo: 1,
     settings: input.settings,
+    providers: input.providers,
+    profilesByProvider: input.profilesByProvider,
+    cooldowns: input.cooldowns,
+    usageSummary: input.usageSummary,
   });
 
   const baseline: IntegratorTargetSnapshot = input.previousTarget ?? {
@@ -279,7 +283,7 @@ export function resolveIntegratorTarget(
         modelEffort: escDec.selected.effort,
         modelTier: modelTierToLegacyTier(escDec.selected.effectiveTier),
         escalated: true,
-        escalationBasis: `能力矩阵升档 (${escDec.selected.providerId}/${escDec.selected.modelId})`,
+        escalationBasis: `模型池升档 (${escDec.selected.providerId}/${escDec.selected.modelId})`,
         dispatchDecision: escDec,
       };
     }
@@ -298,14 +302,14 @@ export function resolveIntegratorTarget(
         modelEffort: retryAnyDec.selected.effort,
         modelTier: modelTierToLegacyTier(retryAnyDec.selected.effectiveTier),
         escalated: true,
-        escalationBasis: `能力矩阵升档 (${retryAnyDec.selected.providerId}/${retryAnyDec.selected.modelId})`,
+        escalationBasis: `模型池升档 (${retryAnyDec.selected.providerId}/${retryAnyDec.selected.modelId})`,
         dispatchDecision: retryAnyDec,
       };
     }
     return {
       ...baseline,
       escalated: true,
-      escalationBasis: "当前已选能力矩阵内无更高可用模型/档位，已启用深度诊断整合轮",
+      escalationBasis: "当前模型池内无更高可用模型/档位，已启用深度诊断整合轮",
       dispatchDecision: retryAnyDec,
     };
   }

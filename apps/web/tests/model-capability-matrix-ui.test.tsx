@@ -390,22 +390,22 @@ describe("v3.1 Capability Matrix UI & App-Wide Hiding Invariant", () => {
       </ToastProvider>,
     );
 
-    expect(screen.getByText("读文档")).toBeInTheDocument();
-    expect(screen.getByText("深度决策")).toBeInTheDocument();
-    expect(screen.getByText("编码")).toBeInTheDocument();
-    expect(screen.getByText("视觉")).toBeInTheDocument();
-    expect(screen.getByText("生图")).toBeInTheDocument();
-    expect(screen.getByText("生视频")).toBeInTheDocument();
+    expect(screen.getByText("优先级")).toBeInTheDocument();
+    expect(screen.getByText("模型")).toBeInTheDocument();
+    expect(screen.getByText("支持能力")).toBeInTheDocument();
+    expect(screen.getByText("推荐档位")).toBeInTheDocument();
+    expect(screen.getByText("操作")).toBeInTheDocument();
     expect(screen.queryByText("Secret Unselected Pro")).not.toBeInTheDocument();
 
     await user.click(
-      screen.getByTestId("matrix-cell-antigravity::gemini-2.5-pro::video_generation"),
+      screen.getByTestId("pool-caps-btn-antigravity::gemini-2.5-pro"),
     );
-    const popover = await screen.findByTestId("matrix-cell-popover");
-    await user.click(within(popover).getByTestId("matrix-cell-option-none"));
+    const popover = await screen.findByTestId("pool-caps-popover");
+    await user.click(within(popover).getByTestId("pool-cap-switch-videoGeneration"));
 
     expect(onChange).toHaveBeenCalledTimes(1);
     const nextPool = onChange.mock.calls[0]![0] as ModelPoolConfig;
+    expect(nextPool.entries[0]!.capabilities?.videoGeneration).toBe(false);
     expect("video_generation" in nextPool.entries[0]!.cells).toBe(false);
   });
 
@@ -429,35 +429,10 @@ describe("v3.1 Capability Matrix UI & App-Wide Hiding Invariant", () => {
       </ToastProvider>,
     );
 
-    await user.click(screen.getByTestId("matrix-add-column-btn"));
-    await user.type(screen.getByTestId("matrix-new-column-input"), "音频");
-    await user.click(screen.getByTestId("matrix-new-column-submit"));
-    expect(pool.customTags).toHaveLength(1);
-    expect(pool.customTags[0]!.label).toBe("音频");
-
-    rerender(
-      <ToastProvider>
-        <CapabilityMatrixPanel
-          modelPool={pool}
-          providers={TEST_PROVIDERS}
-          modelFallbackPolicy={{ ...DEFAULT_MODEL_FALLBACK_POLICY }}
-          canManage
-          sandboxOpen={false}
-          onChangeModelPool={onChange}
-          onOpenPicker={vi.fn()}
-        />
-      </ToastProvider>,
-    );
-
+    expect(screen.queryByTestId("matrix-add-column-btn")).toBeNull();
     // Move row #1 down
-    await user.click(screen.getByTestId("matrix-move-down-0"));
+    await user.click(screen.getByTestId("pool-move-down-antigravity::gemini-2.5-pro"));
     expect(pool.entries[1]!.modelId).toBe("gemini-2.5-pro");
-
-    // Delete custom column
-    await user.click(
-      screen.getByTestId(`matrix-delete-col-${pool.customTags[0]!.id}`),
-    );
-    expect(pool.customTags).toHaveLength(0);
 
     rerender(
       <ToastProvider>
@@ -474,9 +449,12 @@ describe("v3.1 Capability Matrix UI & App-Wide Hiding Invariant", () => {
     );
 
     // Remove row #0 and Undo
-    const removedModelId = pool.entries[0]!.modelId;
-    await user.click(screen.getByTestId("matrix-row-more-0"));
-    await user.click(await screen.findByTestId("matrix-row-menu-remove"));
+    const removedEntry = pool.entries[0]!;
+    const removedModelId = removedEntry.modelId;
+    await user.click(
+      screen.getByTestId(`pool-row-menu-${removedEntry.providerId}::${removedEntry.modelId}`),
+    );
+    await user.click(await screen.findByText("移出模型池"));
     expect(pool.entries.some((e) => e.modelId === removedModelId)).toBe(false);
 
     rerender(
@@ -492,7 +470,7 @@ describe("v3.1 Capability Matrix UI & App-Wide Hiding Invariant", () => {
         />
       </ToastProvider>,
     );
-    await user.click(await screen.findByTestId("matrix-undo-button"));
+    await user.click(await screen.findByRole("button", { name: "撤销" }));
     expect(pool.entries[0]!.modelId).toBe(removedModelId);
   });
 
@@ -512,31 +490,19 @@ describe("v3.1 Capability Matrix UI & App-Wide Hiding Invariant", () => {
       </ToastProvider>,
     );
 
-    await user.click(screen.getByTestId("matrix-sandbox-tags-trigger"));
-    await user.click(await screen.findByTestId("matrix-sandbox-tag-vision"));
-    await user.keyboard("{Escape}");
-    await user.click(screen.getByTestId("matrix-sandbox-diff-high"));
-
+    await user.click(screen.getByTestId("sandbox-scenario-ui_visual_img"));
     expect(
-      screen.getByTestId("matrix-row-antigravity::gemini-2.5-pro"),
+      screen.getByTestId("pool-row-antigravity::gemini-2.5-pro"),
     ).toHaveAttribute("data-preview", "primary");
     expect(
-      screen.getByTestId("matrix-row-antigravity::claude-opus-4"),
+      screen.getByTestId("pool-row-antigravity::claude-opus-4"),
     ).toHaveAttribute("data-preview", "fallback");
     expect(
-      screen.getByTestId("matrix-row-opencode2::deepseek/deepseek-flash"),
+      screen.getByTestId("pool-row-opencode2::deepseek/deepseek-flash"),
     ).toHaveAttribute("data-preview", "skipped");
 
-    // Verify sandbox conditions popover (带图 / 主池冷却) & tag clear
-    await user.click(screen.getByTestId("matrix-sandbox-conditions-trigger"));
-    const condPopover = await screen.findByTestId("matrix-sandbox-conditions-popover");
-    expect(within(condPopover).getByTestId("matrix-sandbox-images")).toBeInTheDocument();
-    expect(within(condPopover).getByTestId("matrix-sandbox-cool-primary")).toBeInTheDocument();
-    await user.click(within(condPopover).getByTestId("matrix-sandbox-images"));
-    await user.keyboard("{Escape}");
-    expect(screen.getByTestId("matrix-sandbox-conditions-trigger")).toHaveAttribute("data-active", "true");
-    await user.click(screen.getByTestId("matrix-sandbox-tags-clear"));
-    expect(screen.getByTestId("matrix-sandbox-tags-trigger")).toHaveAttribute("data-active", "false");
+    await user.click(screen.getByTestId("sandbox-scenario-frontend_no_img"));
+    expect(screen.getByTestId("matrix-sandbox-result")).toBeInTheDocument();
   });
 
   it("Step 1 ModelPickerModal fetches ?includeUnselected=1 and only hides unauthenticated (keeps unknown)", async () => {
@@ -673,9 +639,10 @@ describe("v3.1 Capability Matrix UI & App-Wide Hiding Invariant", () => {
     );
 
     await user.click(screen.getByTestId("settings-global-dispatch-prefs-toggle"));
-    // Independent switches stay enabled even when modelFallbackPolicy.enabled === false
-    expect(screen.getByTestId("settings-failover-strict-floor")).not.toBeDisabled();
-    expect(screen.getByTestId("settings-failover-upward-borrow")).not.toBeDisabled();
+    // Scheme B 高级调度设置 exposes only 限额自动顺延接力 and 固定项目主管模型
+    expect(screen.getByTestId("settings-relay-auto-failover-toggle")).not.toBeDisabled();
+    expect(screen.queryByTestId("settings-failover-strict-floor")).toBeNull();
+    expect(screen.queryByTestId("settings-failover-upward-borrow")).toBeNull();
     await user.click(screen.getByTestId("pinned-coordinator-reset-auto"));
     expect(onPoolChange).toHaveBeenCalledWith(
       expect.objectContaining({ pinnedCoordinator: null }),
@@ -807,13 +774,12 @@ describe("v3.1 Capability Matrix UI & App-Wide Hiding Invariant", () => {
         </ToastProvider>,
       );
 
-      expect(screen.getByTestId("matrix-mobile-list")).toBeInTheDocument();
-      expect(screen.queryByTestId("matrix-desktop-table")).not.toBeInTheDocument();
+      expect(screen.getByTestId("model-pool-table")).toBeInTheDocument();
       expect(screen.queryByText("Secret Unselected Pro")).not.toBeInTheDocument();
       await user.click(
-        screen.getByTestId("matrix-cell-antigravity::gemini-2.5-pro::coding"),
+        screen.getByTestId("pool-caps-btn-antigravity::gemini-2.5-pro"),
       );
-      expect(await screen.findByTestId("matrix-cell-action-sheet")).toBeInTheDocument();
+      expect(await screen.findByTestId("pool-caps-action-sheet")).toBeInTheDocument();
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: prevWidth });
       window.dispatchEvent(new Event("resize"));

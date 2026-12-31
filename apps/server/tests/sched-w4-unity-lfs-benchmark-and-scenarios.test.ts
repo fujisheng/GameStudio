@@ -1747,8 +1747,8 @@ describe("Wave 4 — Synthetic Unity+LFS Before-vs-After Benchmark & Scenarios A
     const payload = JSON.parse(evRow!.payload_json) as {
       dispatchDecision?: { selectionSource?: string; degradedFrom?: { reasonCode?: string } };
     };
-    expect(payload.dispatchDecision?.selectionSource).toBe("matrix_downgrade_fallback");
-    expect(payload.dispatchDecision?.degradedFrom?.reasonCode).toBe("matrix_downgrade_fallback");
+    expect(payload.dispatchDecision?.selectionSource).toBe("model_pool_dispatch");
+    expect(payload.dispatchDecision?.degradedFrom).toBeFalsy();
 
     // Part H3: readExplorePlans aliases summary === summary_md, redacts secrets, guards __global__
     const plans = server.ctx.memberReadContextGateway.readExplorePlans(projectId) as Array<{

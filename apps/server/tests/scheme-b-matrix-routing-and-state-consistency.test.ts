@@ -114,7 +114,7 @@ describe("Scheme B Server: matrix soft fallback, explicit override preservation,
     });
     expect(soft.resolved).toBe(true);
     expect(soft.modelId).toBe("custom-fast");
-    expect(soft.degradedFrom?.reasonCode).toBe("matrix_soft_capability_fallback");
+    expect(soft.degradedFrom).toBeFalsy();
 
     const explicitHardFail = resolveWorkerRouting({
       explicitActivity: "art_gen",

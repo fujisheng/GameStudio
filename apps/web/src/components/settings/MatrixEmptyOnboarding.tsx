@@ -152,7 +152,7 @@ export function MatrixEmptyOnboarding({
           <StudioIcon name="chevron-right" size="xs" tone="muted" />
           <span className="gs-empty-matrix-step">
             <span className="gs-empty-matrix-step-num">2</span>
-            <span>配置能力矩阵</span>
+            <span>配置模型池与调度</span>
           </span>
         </div>
 
@@ -321,10 +321,10 @@ export function MatrixEmptyOnboarding({
           trailingIcon="arrow-right"
           disabled={!canManage || selectedKeys.size === 0}
           testId="matrix-empty-continue"
-          title="进入能力矩阵"
+          title="进入模型池与调度"
           onClick={handleContinue}
         >
-          进入矩阵
+          进入模型池
         </Button>
       </div>
     </section>

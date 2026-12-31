@@ -561,7 +561,9 @@ describe("Phase 2C: org routes, BotTurnRunner, MCP gateway, merge & cross-cli v3
       providers,
       cooldowns,
     });
-    expect(reviewer).toBeNull(); // deepseek-flash lacks reasoning, claude-opus-4 is unselected!
+    // Scheme B: missing soft 'reasoning' tag never blocks healthy in-pool heterogeneous model (unselected models remain excluded)
+    expect(reviewer?.modelId).toBe("opencode-go/deepseek-flash");
+    expect(reviewer?.modelId).not.toBe("claude-opus-4");
 
     const delegate = selectDelegateTarget({
       currentProviderId: "antigravity",

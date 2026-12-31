@@ -681,19 +681,14 @@ describe("Capability-Driven Model Dispatch Settings UI (Phase 3)", () => {
       .filter((b) => /^(保存|保存更改|保存配置|保存设置)$/.test((b.textContent ?? "").trim()));
     expect(saveBtns).toEqual([]);
 
-    // v3.1 Capability Matrix & collapsible GlobalDispatchPreferencesSection
-    expect(await within(settingsView).findByTestId("settings-capability-matrix-card")).toBeInTheDocument();
-    await user.click(within(settingsView).getByTestId("settings-global-dispatch-prefs-toggle"));
-    await selectStudioOption(
-      user,
-      within(settingsView).getByTestId("settings-dispatch-bias-select"),
-      "quality",
-    );
+    // Scheme B Model Pool & collapsible 高级调度设置
+    expect(await within(settingsView).findByTestId("capability-matrix-panel")).toBeInTheDocument();
+    await user.click(within(settingsView).getByTestId("dispatch-strategy-quality_first"));
     await waitFor(() => {
       expect(
         settingsPatches.some((p) => {
-          const pool = p.modelPool as { dispatchBias?: string } | undefined;
-          return p.dispatchSchemaVersion === 3 && pool?.dispatchBias === "quality";
+          const pool = p.modelPool as { dispatchStrategy?: string; dispatchBias?: string } | undefined;
+          return p.dispatchSchemaVersion === 3 && pool?.dispatchStrategy === "quality_first" && pool?.dispatchBias === "quality";
         }),
       ).toBe(true);
     });
@@ -707,23 +702,16 @@ describe("Capability-Driven Model Dispatch Settings UI (Phase 3)", () => {
     await user.click(within(modal).getByTestId("model-picker-done"));
   });
 
-  it("supports inline 试测选模 sandbox and custom column add/remove in CapabilityMatrixPanel", async () => {
+  it("supports inline 试测调度 7-scenario sandbox and hides custom column button in CapabilityMatrixPanel", async () => {
     installCapabilityDispatchMock();
     const user = userEvent.setup();
     render(<App />);
 
     const settingsView = await openSettingsSection(user, "models");
-    await user.click(within(settingsView).getByTestId("settings-matrix-sandbox-toggle"));
     expect(await within(settingsView).findByTestId("matrix-sandbox-bar")).toBeInTheDocument();
-    await user.click(within(settingsView).getByTestId("matrix-sandbox-diff-high"));
-    expect(within(settingsView).getByTestId("matrix-sandbox-summary")).toBeInTheDocument();
-
-    await user.click(within(settingsView).getByTestId("matrix-add-column-btn"));
-    await user.type(within(settingsView).getByTestId("matrix-new-column-input"), "3D");
-    await user.click(within(settingsView).getByTestId("matrix-new-column-submit"));
-    expect(
-      await within(within(settingsView).getByTestId("matrix-desktop-table")).findByText("3D"),
-    ).toBeInTheDocument();
+    await user.click(within(settingsView).getByTestId("sandbox-scenario-frontend_no_img"));
+    expect(within(settingsView).getByTestId("matrix-sandbox-result")).toBeInTheDocument();
+    expect(within(settingsView).queryByTestId("matrix-add-column-btn")).toBeNull();
   });
 
   it("opens lazy DispatchSimulatorDialog from dispatch section, runs simulation with hasImages & cool primary, renders skipped reasons", async () => {
@@ -822,19 +810,15 @@ describe("Capability-Driven Model Dispatch Settings UI (Phase 3)", () => {
       "data-active",
       "true",
     );
-    expect(within(settingsView).getByTestId("settings-capability-matrix-card")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("capability-matrix-panel")).toBeInTheDocument();
 
-    // Policy switches live inside GlobalDispatchPreferencesSection and auto-save
+    // Scheme B: 高级调度设置 exposes clean 限额自动顺延接力 toggle (auto-saves)
     await user.click(within(settingsView).getByTestId("settings-global-dispatch-prefs-toggle"));
-    await user.click(within(settingsView).getByTestId("settings-failover-upward-borrow"));
-    await user.click(within(settingsView).getByTestId("settings-failover-429-cooldown"));
+    await user.click(within(settingsView).getByTestId("settings-relay-auto-failover-toggle"));
     await waitFor(() => {
       expect(
         settingsPatches.some(
-          (p) =>
-            (p.modelFallbackPolicy as Record<string, unknown>)?.allowUpwardTierBorrow === false &&
-            (p.modelFallbackPolicy as Record<string, unknown>)?.treatRepeatedRateLimitAsCooldown ===
-              false,
+          (p) => (p.modelFallbackPolicy as Record<string, unknown>)?.enabled === false,
         ),
       ).toBe(true);
     });

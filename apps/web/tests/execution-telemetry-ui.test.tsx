@@ -548,7 +548,7 @@ describe("Wave 2C — Execution Telemetry, Recovery UX, Honest Counts & Assignee
 
     expect(screen.getByTestId("org-msg-progress-item-msg-prog-tkt-a")).toHaveTextContent("待恢复认证");
     expect(screen.getByTestId("org-msg-progress-item-msg-prog-tkt-b")).toHaveTextContent("检出中 50%");
-    expect(screen.getByTestId("org-msg-degraded-tkt-b")).toHaveTextContent("降级自 opus");
+    expect(screen.getByTestId("org-msg-degraded-tkt-b")).toHaveTextContent("已切换自 opus");
     fireEvent.click(screen.getByTestId("org-msg-recovery-resume-msg-prog"));
     await waitFor(() => {
       expect(resumeSpy).toHaveBeenCalledWith(PROJECT.id, "tkt-a", { mode: "auth_recovered" });

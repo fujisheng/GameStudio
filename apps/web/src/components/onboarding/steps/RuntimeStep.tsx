@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildDefaultMatrixEntry,
-  type DispatchBias,
+  mapDispatchStrategyToLegacyBias,
+  mapLegacyBiasToDispatchStrategy,
+  resolveEntryRoleTier,
+  resolveEntrySupportedCapabilities,
+  type DispatchStrategy,
   type ModelCapabilityId,
   type ModelPoolConfig,
   type ModelPoolEntry,
@@ -14,10 +18,9 @@ import {
 } from "../../../lib/api";
 import { formatProviderShortLabel } from "../../../lib/capability-dispatch-ui";
 import {
-  DISPATCH_BIAS_OPTIONS,
-  MATRIX_CORE_COLUMN_DEFS,
+  DISPATCH_STRATEGY_OPTIONS,
+  ROLE_TIER_LABELS,
   buildMatrixRowFromCatalogModel,
-  formatDifficultyShort,
   makePoolRowKey,
   pickRecommendedStarterModels,
 } from "../../../lib/model-pool-ui";
@@ -54,11 +57,14 @@ export function RuntimeStep({
   const [selectedEntries, setSelectedEntries] = useState<ModelPoolEntry[]>(
     () => studioSettings?.modelPool?.entries ?? [],
   );
-  const [dispatchBias, setDispatchBias] = useState<DispatchBias>(
+  const [dispatchStrategy, setDispatchStrategy] = useState<DispatchStrategy>(
     () =>
-      (summary.dispatchPreset === "quality" || summary.dispatchPreset === "economy"
-        ? summary.dispatchPreset
-        : studioSettings?.modelPool?.dispatchBias) ?? "balanced",
+      studioSettings?.modelPool?.dispatchStrategy ??
+      mapLegacyBiasToDispatchStrategy(
+        summary.dispatchPreset === "quality" || summary.dispatchPreset === "economy"
+          ? summary.dispatchPreset
+          : studioSettings?.modelPool?.dispatchBias,
+      ),
   );
   const [preferredProviderId, setPreferredProviderId] = useState(
     () => summary.selectedProviderId ?? studioSettings?.dispatcherAgent ?? "",
@@ -220,10 +226,11 @@ export function RuntimeStep({
       const topEntry = selectedEntries[0] ?? null;
       const effectiveProvId = topEntry?.providerId || preferredProviderId || undefined;
       const effectiveModelId = topEntry?.modelId || "";
+      const legacyBias = mapDispatchStrategyToLegacyBias(dispatchStrategy);
       onPatchSummary({
         selectedProviderId: effectiveProvId,
         selectedModelId: effectiveModelId,
-        dispatchPreset: dispatchBias,
+        dispatchPreset: legacyBias,
       });
       if (
         !canManage ||
@@ -241,7 +248,8 @@ export function RuntimeStep({
           ? ["gemini"]
           : [],
         customTags: studioSettings?.modelPool?.customTags ?? [],
-        dispatchBias,
+        dispatchBias: legacyBias,
+        dispatchStrategy,
         pinnedCoordinator: null,
         newModelPolicy: "catalog_only",
       };
@@ -265,7 +273,7 @@ export function RuntimeStep({
   }, [
     availableProviders.length,
     canManage,
-    dispatchBias,
+    dispatchStrategy,
     onPatchSummary,
     onRegisterBeforeNext,
     preferredProviderId,
@@ -418,7 +426,7 @@ export function RuntimeStep({
         </div>
       )}
 
-      {/* 两步式模型池选择 → 能力矩阵预览 */}
+      {/* 两步式模型池选择 → 预览模型池 */}
       {!loading && availableProviders.length > 0 && discoveredList.length > 0 && (
         <div className="gs-empty-matrix-card">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-hairline)] px-4 py-2.5 bg-[color-mix(in_srgb,var(--gs-surface-subtle)_52%,var(--gs-surface))]">
@@ -441,7 +449,7 @@ export function RuntimeStep({
                 data-active={stepPhase === "preview" ? "true" : "false"}
               >
                 <span className="gs-empty-matrix-step-num">2</span>
-                <span>预览能力矩阵</span>
+                <span>预览模型池</span>
               </button>
             </div>
             {canManage && stepPhase === "select" && (
@@ -501,52 +509,68 @@ export function RuntimeStep({
           ) : (
             <div className="p-3.5 space-y-3">
               <div className="gs-scroll-chain-x">
-                <table className="gs-matrix-table">
+                <table className="gs-pool-table">
                   <thead>
                     <tr>
-                      <th className="gs-matrix-th gs-matrix-th-model !min-w-[140px]">已选模型</th>
-                      {MATRIX_CORE_COLUMN_DEFS.map((col) => (
-                        <th key={col.id} className="gs-matrix-th gs-matrix-th-cap !min-w-[48px]">
-                          {col.shortLabel}
-                        </th>
-                      ))}
+                      <th className="gs-pool-th gs-pool-th-model">模型</th>
+                      <th className="gs-pool-th gs-pool-th-caps">支持能力</th>
+                      <th className="gs-pool-th gs-pool-th-tier">推荐档位</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {selectedEntries.map((entry, idx) => (
-                      <tr key={makePoolRowKey(entry.providerId, entry.modelId)} className="gs-matrix-row !h-[40px]">
-                        <td className="gs-matrix-td-model !py-1.5">
-                          <span className="text-[12px] font-medium text-[var(--gs-text-strong)] truncate block max-w-[180px]">
-                            #{idx + 1} {entry.modelId}
-                          </span>
-                        </td>
-                        {MATRIX_CORE_COLUMN_DEFS.map((col) => (
-                          <td key={col.id} className="gs-matrix-td-cell !py-1.5">
-                            <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
-                              {formatDifficultyShort(entry.cells[col.id])}
+                    {selectedEntries.map((entry, idx) => {
+                      const provCaps =
+                        providers.find((p) => p.id === entry.providerId)?.capabilities ?? [];
+                      const sup = resolveEntrySupportedCapabilities(entry, provCaps);
+                      const roleTier = resolveEntryRoleTier(entry);
+                      const capsText = [
+                        sup.vision !== "none" ? "视觉" : "",
+                        sup.imageGeneration !== "none" ? "图像生成" : "",
+                        sup.videoGeneration !== "none" ? "视频生成" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || "文本 · 代码";
+                      return (
+                        <tr
+                          key={makePoolRowKey(entry.providerId, entry.modelId)}
+                          className="gs-pool-row"
+                        >
+                          <td className="gs-pool-td gs-pool-td-model" data-label="模型">
+                            <span className="text-[12px] font-medium text-[var(--gs-text-strong)] truncate block max-w-[200px]">
+                              #{idx + 1} {entry.modelId}
                             </span>
                           </td>
-                        ))}
-                      </tr>
-                    ))}
+                          <td className="gs-pool-td gs-pool-td-caps" data-label="支持能力">
+                            <span className="text-[11px] text-[var(--gs-text-secondary)]">
+                              {capsText}
+                            </span>
+                          </td>
+                          <td className="gs-pool-td gs-pool-td-tier" data-label="推荐档位">
+                            <span className="text-[11px] font-medium text-[var(--gs-text-strong)]">
+                              {ROLE_TIER_LABELS[roleTier]}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--gs-hairline)] pt-2.5">
-                <span className="text-[11px] text-[var(--gs-text-muted)]">调度倾向</span>
+                <span className="text-[11px] text-[var(--gs-text-muted)]">调度策略</span>
                 <StudioSelect
                   testId="onboarding-preset-select"
-                  ariaLabel="调度倾向"
-                  value={dispatchBias}
+                  ariaLabel="调度策略"
+                  value={dispatchStrategy}
                   disabled={!canManage}
                   size="sm"
-                  onChange={(val) => setDispatchBias(val as DispatchBias)}
-                  options={DISPATCH_BIAS_OPTIONS.map((item) => ({
+                  onChange={(val) => setDispatchStrategy(val as DispatchStrategy)}
+                  options={DISPATCH_STRATEGY_OPTIONS.map((item) => ({
                     value: item.value,
                     label: item.label,
                     hint: item.description,
                   }))}
-                  className="w-36"
+                  className="w-40"
                 />
               </div>
             </div>

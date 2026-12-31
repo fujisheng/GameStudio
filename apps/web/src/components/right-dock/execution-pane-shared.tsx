@@ -408,7 +408,7 @@ export function ManualHandoffForm({
   const selectedMeta = providerOptions.find((p) => p.id === providerId);
   const modelSelectOptions = useMemo(() => {
     if (!providerId.trim()) {
-      return [{ value: "", label: "自动（按能力矩阵调度）" }];
+      return [{ value: "", label: "自动（按模型池调度）" }];
     }
     return [
       { value: "", label: "该 CLI 默认已选模型" },
@@ -477,7 +477,7 @@ export function ManualHandoffForm({
             setModelId("");
           }}
           options={[
-            { value: "", label: "自动（按能力矩阵调度）" },
+            { value: "", label: "自动（按模型池调度）" },
             ...providerOptions.map((p) => ({
               value: p.id,
               label: p.displayName || p.id,

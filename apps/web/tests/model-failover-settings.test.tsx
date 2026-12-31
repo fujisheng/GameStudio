@@ -7,7 +7,6 @@ import {
 } from "@gamestudio/protocol";
 import { App } from "../src/App";
 import { SubscriptionQuotaEntry } from "../src/components/SubscriptionQuotaEntry";
-import { selectStudioOption } from "./helpers/select-helper";
 
 function createSettingsPayload() {
   return {
@@ -235,23 +234,20 @@ describe("Phase A Web UI: Model Fallback Policy & Quota Cooldown Reset (TDD)", (
     expect(failoverCard).toBeInTheDocument();
     expect(failoverCard).toHaveTextContent("回退与容灾策略");
 
-    // Switch to CLI 与模型 -> verify v3.1 matrix & global dispatch prefs save PATCH v3 payload
+    // Switch to CLI 与模型 -> verify Scheme B strategy segmented bar saves PATCH v3 payload
     await user.click(screen.getByTestId("settings-nav-models"));
-    const prefsToggle = await within(settingsView).findByTestId(
-      "settings-global-dispatch-prefs-toggle",
-    );
-    await user.click(prefsToggle);
-    await selectStudioOption(
-      user,
-      within(settingsView).getByTestId("settings-dispatch-bias-select"),
-      "quality",
-    );
+    const qualityBtn = await within(settingsView).findByTestId("dispatch-strategy-quality_first");
+    await user.click(qualityBtn);
 
     await waitFor(() => {
       expect(
         patchCalls.some((p) => {
-          const pool = p.modelPool as { dispatchBias?: string } | undefined;
-          return p.dispatchSchemaVersion === 3 && pool?.dispatchBias === "quality";
+          const pool = p.modelPool as { dispatchStrategy?: string; dispatchBias?: string } | undefined;
+          return (
+            p.dispatchSchemaVersion === 3 &&
+            pool?.dispatchStrategy === "quality_first" &&
+            pool?.dispatchBias === "quality"
+          );
         }),
       ).toBe(true);
     });

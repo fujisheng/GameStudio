@@ -23,7 +23,6 @@ import {
 import {
   CUSTOM_CAPABILITY_RE,
   EXT_CAPABILITY_RE,
-  HIDDEN_META_CAPABILITIES,
   MATRIX_CORE_CAPABILITIES,
   ModelCapabilityIdSchema,
   ProviderCapabilityIdSchema,
@@ -182,8 +181,8 @@ export const DISPATCH_ACTIVITY_PROFILES: Readonly<
     id: "ui_visual",
     label: "界面与视觉实现",
     description: "页面组件、HUD 布局、交互打磨、截图还原与视觉检查",
-    requiredCapabilities: ["coding", "vision", "tool_calling"],
-    preferredCapabilities: [],
+    requiredCapabilities: ["coding", "tool_calling"],
+    preferredCapabilities: ["vision"],
     requiredCliCapabilities: ["workspace_edit", "mcp_tools"],
     preferredCliCapabilities: ["acp_image_input"],
     defaultDifficulty: "medium",
@@ -1151,6 +1150,7 @@ export const DispatchSelectionSourceSchema = z.enum([
   "tier_upward_borrow",
   "auto_scored_catalog",
   "stopped_no_qualified",
+  "model_pool_dispatch",
   "matrix_exact_match",
   "matrix_upward_borrow",
   "matrix_quality_bias",
@@ -1203,6 +1203,8 @@ export const DispatchDecisionRecordSchema = z.object({
     requiredTags: z.array(ModelCapabilityIdSchema).optional(),
     requiredCliCapabilities: z.array(ProviderCapabilityIdSchema),
     dispatchBias: z.enum(["balanced", "quality", "economy"]).optional(),
+    dispatchStrategy: z.enum(["smart_tier", "priority_order", "quality_first"]).optional(),
+    roleTier: z.enum(["deep", "primary", "light", "auto", "media_only"]).optional(),
     poolSize: z.number().int().nonnegative().optional(),
   }),
   fallbackPreview: z.array(
@@ -1276,6 +1278,7 @@ export const DispatchRequestSchema = z.object({
   allowDifficultyDowngradeInPool: z.boolean().optional(),
   allowSoftCapabilityFallbackInPool: z.boolean().optional(),
   strictExplicitOverride: z.boolean().optional(),
+  strategyOverride: z.enum(["smart_tier", "priority_order", "quality_first"]).optional(),
 });
 
 export interface DispatchRequest {
@@ -1310,6 +1313,7 @@ export interface DispatchRequest {
   allowDifficultyDowngradeInPool?: boolean;
   allowSoftCapabilityFallbackInPool?: boolean;
   strictExplicitOverride?: boolean;
+  strategyOverride?: DispatchStrategy;
 }
 
 export interface V1DispatchSettingsLike {
@@ -1550,6 +1554,241 @@ export function migrateV1ToV2DispatchConfig(
 export const DispatchBiasSchema = z.enum(["balanced", "quality", "economy"]);
 export type DispatchBias = z.infer<typeof DispatchBiasSchema>;
 
+export const DispatchStrategySchema = z.enum([
+  "smart_tier",
+  "priority_order",
+  "quality_first",
+]);
+export type DispatchStrategy = z.infer<typeof DispatchStrategySchema>;
+export const DEFAULT_DISPATCH_STRATEGY: DispatchStrategy = "smart_tier";
+
+export const ModelRoleTierSchema = z.enum([
+  "deep",
+  "primary",
+  "light",
+  "auto",
+  "media_only",
+]);
+export type ModelRoleTier = z.infer<typeof ModelRoleTierSchema>;
+
+export const ModelBinaryCapabilitiesOverrideSchema = z.object({
+  vision: z.boolean().nullable().optional(),
+  imageGeneration: z.boolean().nullable().optional(),
+  videoGeneration: z.boolean().nullable().optional(),
+  generalAgent: z.boolean().nullable().optional(),
+});
+export type ModelBinaryCapabilitiesOverride = z.infer<
+  typeof ModelBinaryCapabilitiesOverrideSchema
+>;
+
+export interface EntrySupportedCapabilities {
+  vision: EffectiveVisionMode;
+  imageGeneration: EffectiveImageGenMode;
+  videoGeneration: EffectiveVideoGenMode;
+  generalAgent: boolean;
+}
+
+export function mapLegacyBiasToDispatchStrategy(
+  bias?: DispatchBias | string | null,
+): DispatchStrategy {
+  if (bias === "quality" || bias === "quality_first") return "quality_first";
+  if (bias === "priority_order") return "priority_order";
+  return "smart_tier";
+}
+
+export function mapDispatchStrategyToLegacyBias(
+  strategy: DispatchStrategy,
+): DispatchBias {
+  if (strategy === "quality_first") return "quality";
+  return "balanced";
+}
+
+export function roleTierToTaskDifficulty(tier: ModelRoleTier): TaskDifficulty {
+  if (tier === "deep") return "high";
+  if (tier === "light") return "low";
+  return "medium";
+}
+
+export function taskDifficultyToRoleTier(diff: TaskDifficulty): "deep" | "primary" | "light" {
+  if (diff === "high") return "deep";
+  if (diff === "low") return "light";
+  return "primary";
+}
+
+export function isPureMediaModelCells(
+  cells: Record<string, TaskDifficulty> | undefined,
+  builtinProfile?: BuiltinModelProfile,
+  explicitCaps?: ModelBinaryCapabilitiesOverride | null,
+): boolean {
+  if (explicitCaps?.generalAgent === false) return true;
+  if (explicitCaps?.generalAgent === true) return false;
+  const c = cells ?? {};
+  const hasGeneralCell =
+    c.text !== undefined || c.coding !== undefined || c.reasoning !== undefined;
+  const hasMediaCell =
+    c.image_generation !== undefined || c.video_generation !== undefined;
+  if (hasMediaCell && !hasGeneralCell) return true;
+  if (builtinProfile) {
+    const hasGeneralCap =
+      builtinProfile.capabilities.includes("text") ||
+      builtinProfile.capabilities.includes("coding") ||
+      builtinProfile.capabilities.includes("reasoning");
+    const hasMediaCap =
+      builtinProfile.capabilities.includes("image_generation") ||
+      builtinProfile.capabilities.includes("video_generation");
+    if (hasMediaCap && !hasGeneralCap && !hasGeneralCell) return true;
+  }
+  return false;
+}
+
+export function resolveEntryRoleTier(
+  entry: Pick<ModelPoolEntry, "modelId" | "cells" | "roleTier" | "capabilities" | "isFreeTierHint" | "freeTierLimited">,
+  builtinOverride?: BuiltinModelProfile,
+): ModelRoleTier {
+  if (entry.roleTier) {
+    return entry.roleTier;
+  }
+  const builtin = builtinOverride ?? inferBuiltinModelProfile(entry.modelId);
+  if (isPureMediaModelCells(entry.cells, builtin, entry.capabilities ?? null)) {
+    return "media_only";
+  }
+  const generalDiffs: TaskDifficulty[] = [];
+  for (const key of ["text", "coding", "reasoning"] as const) {
+    const v = entry.cells?.[key];
+    if (v) generalDiffs.push(v);
+  }
+  if (generalDiffs.length > 0) {
+    if (generalDiffs.includes("high")) return "deep";
+    if (generalDiffs.includes("medium")) return "primary";
+    return "light";
+  }
+  if (entry.freeTierLimited || entry.isFreeTierHint || builtin.defaultTier === "free") {
+    return "light";
+  }
+  if (builtin.defaultTier === "high") return "deep";
+  if (builtin.defaultTier === "low") return "light";
+  return "primary";
+}
+
+export function resolveEntrySupportedCapabilities(
+  entry: Pick<ModelPoolEntry, "modelId" | "cells" | "capabilities" | "meta" | "roleTier">,
+  cliCapabilities: ReadonlyArray<ProviderCapabilityId> = [],
+  modelMeta?: Pick<DiscoveredProviderModel, "probedCapabilities" | "contextWindowK"> | null,
+  builtinOverride?: BuiltinModelProfile,
+): EntrySupportedCapabilities {
+  const builtin = builtinOverride ?? inferBuiltinModelProfile(entry.modelId);
+  const probedSet = new Set<string>(modelMeta?.probedCapabilities ?? []);
+  const explicit = entry.capabilities ?? {};
+  const cells = entry.cells ?? {};
+  const hasExistingCells = Object.keys(cells).length > 0;
+  const hasNativeVision =
+    explicit.vision !== undefined && explicit.vision !== null
+      ? explicit.vision
+      : hasExistingCells
+        ? cells.vision !== undefined
+        : builtin.capabilities.includes("vision") || probedSet.has("vision");
+  const jointVision = hasNativeVision
+    ? evaluateJointVisionCapability(["vision"], cliCapabilities)
+    : "none";
+  const vision: EffectiveVisionMode =
+    explicit.vision === true && jointVision === "none"
+      ? "file_fallback"
+      : jointVision;
+
+  const hasNativeImageModel =
+    builtin.capabilities.includes("image_generation") ||
+    probedSet.has("image_generation");
+  const imageEnabled =
+    explicit.imageGeneration !== undefined && explicit.imageGeneration !== null
+      ? explicit.imageGeneration
+      : cells.image_generation !== undefined;
+  const imageGeneration: EffectiveImageGenMode = imageEnabled
+    ? hasNativeImageModel
+      ? "native_model"
+      : cliCapabilities.includes("native_image_gen")
+        ? "cli_tool"
+        : explicit.imageGeneration === true
+          ? "native_model"
+          : "none"
+    : "none";
+
+  const hasNativeVideoModel =
+    builtin.capabilities.includes("video_generation") ||
+    probedSet.has("video_generation");
+  const videoEnabled =
+    explicit.videoGeneration !== undefined && explicit.videoGeneration !== null
+      ? explicit.videoGeneration
+      : cells.video_generation !== undefined;
+  const videoGeneration: EffectiveVideoGenMode = videoEnabled
+    ? hasNativeVideoModel
+      ? "native_model"
+      : cliCapabilities.includes("native_video_gen")
+        ? "cli_tool"
+        : explicit.videoGeneration === true
+          ? "native_model"
+          : "none"
+    : "none";
+
+  const pureMedia =
+    entry.roleTier === "media_only" ||
+    isPureMediaModelCells(cells, builtin, explicit);
+  const metaToolCalling =
+    entry.meta?.toolCalling !== undefined
+      ? entry.meta.toolCalling
+      : true;
+  const generalAgent =
+    explicit.generalAgent !== undefined && explicit.generalAgent !== null
+      ? explicit.generalAgent
+      : !pureMedia && metaToolCalling;
+
+  return { vision, imageGeneration, videoGeneration, generalAgent };
+}
+
+export function syncPoolEntryLegacyCells(
+  entry: ModelPoolEntry,
+  cliCapabilities: ReadonlyArray<ProviderCapabilityId> = [],
+): ModelPoolEntry {
+  const builtin = inferBuiltinModelProfile(entry.modelId);
+  const roleTier = resolveEntryRoleTier(entry, builtin);
+  const freeTierLimited = Boolean(entry.freeTierLimited ?? entry.isFreeTierHint);
+  const nextCells: Record<string, TaskDifficulty> = { ...(entry.cells ?? {}) };
+  const diff = roleTierToTaskDifficulty(roleTier);
+
+  if (roleTier === "media_only") {
+    delete nextCells.text;
+    delete nextCells.coding;
+    delete nextCells.reasoning;
+  } else {
+    nextCells.text = diff;
+    nextCells.coding = diff;
+    if (roleTier === "deep") {
+      nextCells.reasoning = "high";
+    } else if (roleTier === "primary" || roleTier === "auto") {
+      nextCells.reasoning = nextCells.reasoning ?? diff;
+    } else {
+      delete nextCells.reasoning;
+    }
+  }
+
+  const caps = resolveEntrySupportedCapabilities(entry, cliCapabilities, null, builtin);
+  if (entry.capabilities?.vision === true) nextCells.vision = diff;
+  else if (entry.capabilities?.vision === false) delete nextCells.vision;
+  else if (caps.vision !== "none" && nextCells.vision === undefined) nextCells.vision = diff;
+
+  if (entry.capabilities?.imageGeneration === true) nextCells.image_generation = diff;
+  else if (entry.capabilities?.imageGeneration === false) delete nextCells.image_generation;
+
+  if (entry.capabilities?.videoGeneration === true) nextCells.video_generation = diff;
+  else if (entry.capabilities?.videoGeneration === false) delete nextCells.video_generation;
+
+  return {
+    ...entry,
+    cells: nextCells,
+    roleTier,
+    ...(freeTierLimited ? { freeTierLimited: true, isFreeTierHint: true } : { freeTierLimited: false, isFreeTierHint: false }),
+  };
+}
+
 export const MatrixColumnDefSchema = z.object({
   id: z.union([
     z.string().trim().regex(CUSTOM_CAPABILITY_RE),
@@ -1569,11 +1808,14 @@ export const ModelMetaOverrideSchema = z.object({
 });
 export type ModelMetaOverride = z.infer<typeof ModelMetaOverrideSchema>;
 
-/** 能力矩阵中的一行 = 一个已选模型（cells 是唯一真源：键存在=承担，值=难度；缺失=矩阵显示 "—" 不承担） */
+/** 模型池中的一行 = 一个已选模型（支持二元多模态能力、推荐档位与总优先级顺序） */
 export const ModelPoolEntrySchema = z.object({
   providerId: z.string().trim().min(1).max(120),
   modelId: z.string().trim().min(1).max(200),
   cells: z.record(z.string().min(1).max(80), TaskDifficultySchema).default({}),
+  roleTier: ModelRoleTierSchema.optional(),
+  capabilities: ModelBinaryCapabilitiesOverrideSchema.optional(),
+  freeTierLimited: z.boolean().optional(),
   defaultEffort: z.string().trim().max(40).nullable().optional(),
   meta: ModelMetaOverrideSchema.optional(),
   note: z.string().trim().max(120).optional(),
@@ -1595,6 +1837,7 @@ export const ModelPoolConfigSchema = z.object({
   preferredFamilies: z.array(z.string().trim().min(1).max(40)).max(8).default([]),
   customTags: z.array(MatrixColumnDefSchema).max(16).default([]),
   dispatchBias: DispatchBiasSchema.default("balanced"),
+  dispatchStrategy: DispatchStrategySchema.optional(),
   pinnedCoordinator: PinnedCoordinatorSchema.nullable().optional(),
   newModelPolicy: z.literal("catalog_only").default("catalog_only"),
 });
@@ -1605,24 +1848,13 @@ export const DEFAULT_MODEL_POOL_CONFIG: ModelPoolConfig = {
   preferredFamilies: [],
   customTags: [],
   dispatchBias: "balanced",
+  dispatchStrategy: "smart_tier",
   pinnedCoordinator: null,
   newModelPolicy: "catalog_only",
 };
 
 const MATRIX_CORE_CAPABILITY_SET = new Set<string>(MATRIX_CORE_CAPABILITIES);
-const HIDDEN_META_CAPABILITY_SET = new Set<string>(HIDDEN_META_CAPABILITIES);
 const MATRIX_EFFORT_LADDER = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
-
-function difficultyRank(diff: TaskDifficulty): number {
-  switch (diff) {
-    case "low":
-      return 1;
-    case "medium":
-      return 2;
-    case "high":
-      return 3;
-  }
-}
 
 function modelTierToTaskDifficulty(tier: ModelTier): TaskDifficulty {
   if (tier === "high") return "high";
@@ -1703,7 +1935,7 @@ function isValidMatrixCellKey(key: string): boolean {
   );
 }
 
-/** 规范化 v3.1 能力矩阵配置：去重（忽略大小写）、剔除非法 cell 键、空 pinnedCoordinator.modelId 归为 null */
+/** 规范化模型池配置：无损兼容旧 cells/dispatchBias 与新版 dispatchStrategy/roleTier/capabilities */
 export function normalizeModelPoolConfig(raw: unknown): ModelPoolConfig {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return {
@@ -1711,6 +1943,7 @@ export function normalizeModelPoolConfig(raw: unknown): ModelPoolConfig {
       preferredFamilies: [],
       customTags: [],
       dispatchBias: "balanced",
+      dispatchStrategy: "smart_tier",
       pinnedCoordinator: null,
       newModelPolicy: "catalog_only",
     };
@@ -1744,6 +1977,8 @@ export function normalizeModelPoolConfig(raw: unknown): ModelPoolConfig {
       }
 
       const parsedMeta = ModelMetaOverrideSchema.safeParse(rec.meta);
+      const parsedRoleTier = ModelRoleTierSchema.safeParse(rec.roleTier);
+      const parsedCapabilities = ModelBinaryCapabilitiesOverrideSchema.safeParse(rec.capabilities);
       const entry: ModelPoolEntry = {
         providerId,
         modelId,
@@ -1757,15 +1992,32 @@ export function normalizeModelPoolConfig(raw: unknown): ModelPoolConfig {
       if (parsedMeta.success && Object.keys(parsedMeta.data).length > 0) {
         entry.meta = parsedMeta.data;
       }
+      if (parsedCapabilities.success && Object.keys(parsedCapabilities.data).length > 0) {
+        entry.capabilities = parsedCapabilities.data;
+      }
       if (typeof rec.note === "string" && rec.note.trim()) {
         entry.note = rec.note.trim().slice(0, 120);
       }
       if (typeof rec.addedAt === "number" && Number.isFinite(rec.addedAt)) {
         entry.addedAt = Math.trunc(rec.addedAt);
       }
-      if (typeof rec.isFreeTierHint === "boolean") {
-        entry.isFreeTierHint = rec.isFreeTierHint;
+      const freeFlag =
+        typeof rec.freeTierLimited === "boolean"
+          ? rec.freeTierLimited
+          : typeof rec.isFreeTierHint === "boolean"
+            ? rec.isFreeTierHint
+            : undefined;
+      if (freeFlag !== undefined) {
+        entry.freeTierLimited = freeFlag;
+        if (freeFlag) {
+          entry.isFreeTierHint = true;
+        } else if (rec.isFreeTierHint === false) {
+          entry.isFreeTierHint = false;
+        }
       }
+      entry.roleTier = parsedRoleTier.success
+        ? parsedRoleTier.data
+        : resolveEntryRoleTier(entry);
       entries.push(entry);
       if (entries.length >= 64) break;
     }
@@ -1799,6 +2051,14 @@ export function normalizeModelPoolConfig(raw: unknown): ModelPoolConfig {
   }
 
   const parsedBias = DispatchBiasSchema.safeParse(src.dispatchBias);
+  const parsedStrategy = DispatchStrategySchema.safeParse(src.dispatchStrategy);
+  const dispatchStrategy: DispatchStrategy = parsedStrategy.success
+    ? parsedStrategy.data
+    : mapLegacyBiasToDispatchStrategy(parsedBias.success ? parsedBias.data : "balanced");
+  const dispatchBias: DispatchBias = parsedBias.success
+    ? parsedBias.data
+    : mapDispatchStrategyToLegacyBias(dispatchStrategy);
+
   let pinnedCoordinator: PinnedCoordinator | null = null;
   if (
     src.pinnedCoordinator &&
@@ -1815,7 +2075,8 @@ export function normalizeModelPoolConfig(raw: unknown): ModelPoolConfig {
     entries,
     preferredFamilies,
     customTags,
-    dispatchBias: parsedBias.success ? parsedBias.data : "balanced",
+    dispatchBias,
+    dispatchStrategy,
     pinnedCoordinator,
     newModelPolicy: "catalog_only",
   };
@@ -2000,12 +2261,13 @@ export function buildDefaultMatrixEntry(input: {
       ? { defaultEffort: input.model.defaultEffort }
       : {}),
     ...(input.addedAt !== undefined ? { addedAt: input.addedAt } : {}),
-    ...(isFree ? { isFreeTierHint: true } : {}),
+    ...(isFree ? { isFreeTierHint: true, freeTierLimited: true } : {}),
   };
+  entry.roleTier = resolveEntryRoleTier(entry, builtin);
   return entry;
 }
 
-/** 旧 activity / taskType → v3.1 矩阵要求兼容映射（spec §7.3） */
+/** 旧 activity / taskType → 物理支持条件与默认档位映射（ui_visual 无图不硬锁 vision） */
 export function mapLegacyActivityToMatrixRequirements(
   activity: DispatchActivityId | null | undefined,
 ): {
@@ -2019,7 +2281,7 @@ export function mapLegacyActivityToMatrixRequirements(
     case "explore_decide":
       return { matrixRequired: ["reasoning"], metaRequired: [], difficulty: "high" };
     case "ui_visual":
-      return { matrixRequired: ["coding", "vision"], metaRequired: ["tool_calling"], difficulty: "medium" };
+      return { matrixRequired: ["coding"], metaRequired: ["tool_calling"], difficulty: "medium" };
     case "verify_review":
       return { matrixRequired: ["reasoning", "coding"], metaRequired: [], difficulty: "medium" };
     case "merge_resolve":
@@ -2096,74 +2358,14 @@ function isHeterogeneousModelFamily(
   return extractBaseFamilySlug(a) !== extractBaseFamilySlug(b);
 }
 
-function maxCellDifficulty(cells: Record<string, TaskDifficulty>): TaskDifficulty {
-  let max: TaskDifficulty = "low";
-  for (const val of Object.values(cells)) {
-    if (difficultyRank(val) > difficultyRank(max)) {
-      max = val;
-    }
-  }
-  return max;
-}
-
-function computeMatrixEffectiveTier(
-  cells: Record<string, TaskDifficulty>,
-  matrixRequired: ReadonlyArray<ModelCapabilityId>,
-): TaskDifficulty {
-  const domainCols = matrixRequired.filter((c) => c !== "text");
-  const evalCols = domainCols.length > 0 ? domainCols : matrixRequired;
-  if (evalCols.length === 0) {
-    return maxCellDifficulty(cells);
-  }
-  let min: TaskDifficulty | null = null;
-  for (const col of evalCols) {
-    const val = cells[col];
-    if (!val) continue;
-    if (min === null || difficultyRank(val) < difficultyRank(min)) {
-      min = val;
-    }
-  }
-  return min ?? "low";
-}
-
-function countPreferredMatches(
-  cand: Pick<MatrixCandidate, "entry" | "meta">,
-  preferredMatrix: ReadonlySet<string>,
-  preferredMeta: ReadonlySet<HiddenMetaCapability>,
-): number {
-  let hits = 0;
-  for (const tag of preferredMatrix) {
-    if (cand.entry.cells[tag] !== undefined) hits += 1;
-  }
-  for (const metaKey of preferredMeta) {
-    if (metaKey === "tool_calling" && cand.meta.toolCalling) hits += 1;
-    if (metaKey === "long_context" && cand.meta.longContext) hits += 1;
-    if (metaKey === "fast_low_cost" && cand.meta.fastLowCost) hits += 1;
-  }
-  return hits;
-}
-
-function buildMatrixBandOrder(
-  difficulty: TaskDifficulty,
-  bias: DispatchBias,
-  allowUpwardBorrow: boolean,
-): TaskDifficulty[] {
-  const raw: TaskDifficulty[] =
-    difficulty === "high"
-      ? ["high"]
-      : difficulty === "medium"
-        ? bias === "quality"
-          ? ["high", "medium"]
-          : ["medium", "high"]
-        : ["low", "medium", "high"];
-  if (allowUpwardBorrow) {
-    return raw;
-  }
-  return raw.filter((band) => band === difficulty);
-}
-
 /**
- * v3.1 能力矩阵纯核心调度解析器（前后端同源，零副作用，严格仅在已选矩阵内选模）。
+ * 方案 B「模型池与调度」纯核心调度解析器（前后端同源，零副作用，严格仅在已选模型池内选模）。
+ *
+ * 原则：
+ * 1. 仅对物理能力（视觉[带图时]、图像生成、视频生成、通用工具执行）与健康度/冷却/上下文做准入过滤；
+ * 2. 文本/代码/推理等质量维度与推荐档位仅作池内排序偏好，永不因质量标签硬拒单，也永不打伪降级告警；
+ * 3. 支持三种调度策略：smart_tier（智能分档，默认）/ priority_order（顺序优先）/ quality_first（质量优先），
+ *    同档位内严格尊重用户拖拽顺序 rowIndex（#1 → #N）。
  */
 export function resolveModelPoolDispatch(
   request: DispatchRequest,
@@ -2171,7 +2373,11 @@ export function resolveModelPoolDispatch(
 ): DispatchDecisionRecord {
   const pool = normalizeModelPoolConfig(env.modelPool);
   const policy = normalizeModelFallbackPolicy(env.policy ?? {});
-  const bias: DispatchBias = pool.dispatchBias;
+  const strategy: DispatchStrategy =
+    request.strategyOverride ??
+    pool.dispatchStrategy ??
+    mapLegacyBiasToDispatchStrategy(pool.dispatchBias);
+  const bias: DispatchBias = mapDispatchStrategyToLegacyBias(strategy);
   const maxHandoffHops = env.maxHandoffHops ?? 4;
   const getPoolId = env.extractPoolId ?? defaultExtractPoolId;
   const getCanonical = env.extractCanonicalModelId ?? defaultExtractCanonicalModelId;
@@ -2189,93 +2395,60 @@ export function resolveModelPoolDispatch(
       : new Set(env.allowedProviders)
     : null;
 
-  // ─── Step 1: Requirement Synthesis ────────────────────────────────────────
+  // ─── Step 1: Requirement Synthesis (Physical Modality Only) ────────────────
   const explicitRawTags: ModelCapabilityId[] = Array.from(
     new Set<ModelCapabilityId>([
       ...(request.requiredTags ?? []),
       ...(request.requiredCapabilities ?? []),
     ]),
   );
-  const legacyReq =
-    explicitRawTags.length === 0
-      ? mapLegacyActivityToMatrixRequirements(request.activity)
-      : null;
+  const legacyReq = mapLegacyActivityToMatrixRequirements(request.activity);
 
-  const matrixRequiredSet = new Set<ModelCapabilityId>();
-  const metaRequiredSet = new Set<HiddenMetaCapability>();
-  if (explicitRawTags.length > 0) {
-    for (const tag of explicitRawTags) {
-      if (HIDDEN_META_CAPABILITY_SET.has(tag)) {
-        metaRequiredSet.add(tag as HiddenMetaCapability);
-      } else {
-        matrixRequiredSet.add(tag);
-      }
-    }
-  } else if (legacyReq) {
-    for (const col of legacyReq.matrixRequired) matrixRequiredSet.add(col);
-    for (const meta of legacyReq.metaRequired) metaRequiredSet.add(meta);
-  }
-
-  const preferredMatrixSet = new Set<ModelCapabilityId>();
-  const preferredMetaSet = new Set<HiddenMetaCapability>();
-  for (const tag of [
-    ...(request.preferredTags ?? []),
-    ...(request.preferredCapabilities ?? []),
-  ]) {
-    if (HIDDEN_META_CAPABILITY_SET.has(tag)) {
-      preferredMetaSet.add(tag as HiddenMetaCapability);
-    } else {
-      preferredMatrixSet.add(tag);
-    }
-  }
+  const requestedCaps = new Set<string>(
+    explicitRawTags.length > 0 ? explicitRawTags : legacyReq.matrixRequired,
+  );
+  const hasImages = Boolean(request.contextHints?.hasImages);
+  const needsImageGen = requestedCaps.has("image_generation");
+  const needsVideoGen = requestedCaps.has("video_generation");
+  const explicitVisionRequested =
+    explicitRawTags.includes("vision") && !request.allowTextFallbackForImages;
+  const needsVision = Boolean(
+    (hasImages && !request.allowTextFallbackForImages) || explicitVisionRequested,
+  );
+  const needsGeneralAgent = !(needsImageGen || needsVideoGen);
 
   const requiredCliCaps = new Set<ProviderCapabilityId>(
     request.requiredCliCapabilities ?? [],
   );
-  const hasImages = Boolean(request.contextHints?.hasImages);
-  if (hasImages) {
-    if (request.allowTextFallbackForImages) {
-      preferredMatrixSet.add("vision");
-    } else {
-      matrixRequiredSet.add("vision");
-    }
-  }
   const estimatedContextTokens = request.contextHints?.estimatedContextTokens ?? 0;
-  if (estimatedContextTokens >= 150_000) {
-    preferredMetaSet.add("long_context");
-  }
 
   let difficulty: TaskDifficulty =
-    request.difficulty ?? legacyReq?.difficulty ?? "medium";
+    request.difficulty ?? (explicitRawTags.length === 0 ? legacyReq.difficulty : "medium");
   const isEscalate = request.phase === "retry_escalate";
   const originalDifficulty = difficulty;
   if (isEscalate) {
     difficulty = bumpTaskDifficulty(difficulty);
   }
+  const targetRoleTier = taskDifficultyToRoleTier(difficulty);
 
-  const allowUpwardBorrow =
-    request.allowUpwardTierBorrow ?? policy.allowUpwardTierBorrow;
-  const allowFreeTier =
-    request.allowFreeTier === true || !policy.strictCapabilityFloor;
-  const matrixRequired = Array.from(matrixRequiredSet);
-  const metaRequired = Array.from(metaRequiredSet);
-  const allRequiredCaps: ModelCapabilityId[] = [
-    ...matrixRequired,
-    ...metaRequired,
-  ];
+  const physicalRequiredTags: ModelCapabilityId[] = [];
+  if (needsVision) physicalRequiredTags.push("vision");
+  if (needsImageGen) physicalRequiredTags.push("image_generation");
+  if (needsVideoGen) physicalRequiredTags.push("video_generation");
 
   const effectiveRequirement: DispatchDecisionRecord["effectiveRequirement"] = {
     ...(request.activity ? { activity: request.activity } : {}),
     difficulty,
     minTier: difficulty,
-    requiredCapabilities: allRequiredCaps,
-    requiredTags: matrixRequired,
+    requiredCapabilities: physicalRequiredTags,
+    requiredTags: physicalRequiredTags,
     requiredCliCapabilities: Array.from(requiredCliCaps),
     dispatchBias: bias,
+    dispatchStrategy: strategy,
+    roleTier: targetRoleTier,
     poolSize: pool.entries.length,
   };
 
-  // Anonymous count of unselected discovered models that could match (NEVER leak names!)
   const countAnonymousUnselectedMatches = (): number => {
     let count = 0;
     const selectedKeys = new Set(
@@ -2304,25 +2477,11 @@ export function resolveModelPoolDispatch(
         ) {
           continue;
         }
-        const missingCol = matrixRequired.some((c) => draft.cells[c] === undefined);
-        if (missingCol) continue;
-        const missingMeta = metaRequired.some((mk) => {
-          if (mk === "tool_calling") return !meta.toolCalling || !provCaps.includes("mcp_tools");
-          if (mk === "long_context") return !meta.longContext;
-          if (mk === "fast_low_cost") return !meta.fastLowCost;
-          return false;
-        });
-        if (missingMeta) continue;
-        if (
-          matrixRequired.includes("vision") &&
-          evaluateJointVisionCapability(["vision"], provCaps) === "none"
-        ) {
-          continue;
-        }
-        const effTier = computeMatrixEffectiveTier(draft.cells, matrixRequired);
-        if (policy.strictCapabilityFloor && difficultyRank(effTier) < difficultyRank(difficulty)) {
-          continue;
-        }
+        const sup = resolveEntrySupportedCapabilities(draft, provCaps, m);
+        if (needsGeneralAgent && !sup.generalAgent) continue;
+        if (needsVision && sup.vision === "none") continue;
+        if (needsImageGen && sup.imageGeneration === "none") continue;
+        if (needsVideoGen && sup.videoGeneration === "none") continue;
         count += 1;
       }
     }
@@ -2333,7 +2492,7 @@ export function resolveModelPoolDispatch(
     return {
       resolved: false,
       selectionSource: "stopped_no_qualified",
-      reasonSummary: "当前设置已禁用额度上限自动回退，已停止调度。",
+      reasonSummary: "当前设置已关闭限额自动顺延接力，已暂停等待恢复。",
       effectiveRequirement,
       fallbackPreview: [],
       skippedCandidates: [],
@@ -2346,7 +2505,7 @@ export function resolveModelPoolDispatch(
     return {
       resolved: false,
       selectionSource: "stopped_no_qualified",
-      reasonSummary: `连续额度切换已达上限（${maxHandoffHops} 次），已停止以避免环路消耗。`,
+      reasonSummary: `连续额度顺延已达上限（${maxHandoffHops} 次），已暂停以避免环路消耗。`,
       effectiveRequirement,
       fallbackPreview: [],
       skippedCandidates: [],
@@ -2356,7 +2515,7 @@ export function resolveModelPoolDispatch(
     return {
       resolved: false,
       selectionSource: "stopped_no_qualified",
-      reasonSummary: "已达到工作台每日预算上限，已停止调度新模型。",
+      reasonSummary: "已达到工作台每日预算上限，已暂停调度新模型。",
       effectiveRequirement,
       fallbackPreview: [],
       skippedCandidates: [],
@@ -2369,8 +2528,8 @@ export function resolveModelPoolDispatch(
       selectionSource: "stopped_matrix_empty",
       reasonSummary:
         unselectedMatchingCount > 0
-          ? `尚未选择任何模型（在「+ 选择模型」中有 ${unselectedMatchingCount} 个可用模型未加入）。`
-          : "尚未选择任何模型，请先在「+ 选择模型」中勾选要使用的模型。",
+          ? `模型池为空（还有 ${unselectedMatchingCount} 个可用模型未添加）。`
+          : "模型池为空，请先点击「+ 添加模型」加入至少一个可用模型。",
       effectiveRequirement,
       fallbackPreview: [],
       skippedCandidates: [],
@@ -2379,7 +2538,7 @@ export function resolveModelPoolDispatch(
     };
   }
 
-  // ─── Step 2: Strict In-Matrix Hard Eligibility Filter ─────────────────────
+  // ─── Step 2: Physical Admission & Health Filter (Strictly In-Pool) ─────────
   const skippedCandidates: DispatchDecisionRecord["skippedCandidates"] = [];
   const seenSkipped = new Set<string>();
   const pushSkip = (
@@ -2408,25 +2567,15 @@ export function resolveModelPoolDispatch(
   const currentVariantBase = currentCanonical
     ? stripModelVariantSuffix(currentCanonical)
     : "";
-  const currentEntryMeta = currentProviderId && currentModelId
-    ? pool.entries.find(
-        (e) =>
-          e.providerId.toLowerCase() === currentProviderId.toLowerCase() &&
-          e.modelId.toLowerCase() === currentModelId.toLowerCase(),
-      )
-    : undefined;
-  const currentEffectiveTier: TaskDifficulty = currentEntryMeta
-    ? computeMatrixEffectiveTier(currentEntryMeta.cells, matrixRequired)
-    : currentModelId
-      ? modelTierToTaskDifficulty(inferBuiltinModelProfile(currentModelId).defaultTier)
-      : difficulty;
 
-  const eligible: MatrixCandidate[] = [];
-  const sameModelCandidates: MatrixCandidate[] = [];
-  const downgradeCandidates: MatrixCandidate[] = [];
-  const softFallbackCandidates: Array<{ cand: MatrixCandidate; missingSoftCaps: string[] }> = [];
-  const hardEligibleByKey = new Map<string, MatrixCandidate>();
-  const softBypassEligibleByKey = new Map<string, { cand: MatrixCandidate; missingSoftCaps: string[] }>();
+  interface SchemeBCandidate extends MatrixCandidate {
+    roleTier: ModelRoleTier;
+    freeTierLimited: boolean;
+    generalAgent: boolean;
+  }
+
+  const eligible: SchemeBCandidate[] = [];
+  const eligibleByKey = new Map<string, SchemeBCandidate>();
 
   for (let rowIndex = 0; rowIndex < pool.entries.length; rowIndex++) {
     const entry = pool.entries[rowIndex]!;
@@ -2437,7 +2586,7 @@ export function resolveModelPoolDispatch(
       continue;
     }
     if (allowedProviderSet && !allowedProviderSet.has(prov.id)) {
-      pushSkip(entry.providerId, modelId, "provider_unavailable", `当前策略已限定 CLI，不含 '${prov.id}'`);
+      pushSkip(entry.providerId, modelId, "provider_unavailable", `当前规则已限定 CLI，不含 '${prov.id}'`);
       continue;
     }
     const provModels = Array.isArray(prov.models) ? prov.models : [];
@@ -2448,7 +2597,7 @@ export function resolveModelPoolDispatch(
           null
         : null;
     if (provModels.length > 0 && !modelMeta) {
-      pushSkip(entry.providerId, modelId, "model_disabled", "该已选模型在当前探测列表中未出现");
+      pushSkip(entry.providerId, modelId, "model_disabled", "该模型在当前探测列表中未出现");
       continue;
     }
 
@@ -2459,15 +2608,15 @@ export function resolveModelPoolDispatch(
       currentPoolKey &&
       poolKey === currentPoolKey
     ) {
-      pushSkip(prov.id, modelId, "same_pool", "与当前受限额度池相同");
+      pushSkip(prov.id, modelId, "same_pool", "与当前限流额度池相同");
       continue;
     }
     if (visitedSet.has(poolKey)) {
-      pushSkip(prov.id, modelId, "visited_pool", "本任务此前已尝试过该额度池（防乒乓回切）");
+      pushSkip(prov.id, modelId, "visited_pool", "本任务此前已尝试过该额度池");
       continue;
     }
     if (cooledPoolKeys.has(poolKey)) {
-      const detail = env.cooldownDetailByPoolKey?.get(poolKey) || `额度池 ${poolKey} 处于冷却期`;
+      const detail = env.cooldownDetailByPoolKey?.get(poolKey) || `额度池 ${poolKey} 处于冷却中`;
       pushSkip(prov.id, modelId, "pool_cooldown", detail);
       continue;
     }
@@ -2481,7 +2630,7 @@ export function resolveModelPoolDispatch(
       }
     }
     if (missingCli) {
-      pushSkip(prov.id, modelId, "missing_cli_capability", `CLI '${prov.id}' 缺少必需协议能力 ${missingCli}`);
+      pushSkip(prov.id, modelId, "missing_cli_capability", `CLI '${prov.id}' 缺少工具支持 ${missingCli}`);
       continue;
     }
 
@@ -2501,117 +2650,30 @@ export function resolveModelPoolDispatch(
       continue;
     }
 
-    // Matrix cell AND check — strictly NO bypass via CLI media tools when cell is absent ("—")!
-    const visionMode: EffectiveVisionMode =
-      entry.cells.vision !== undefined
-        ? evaluateJointVisionCapability(["vision"], provCaps)
-        : "none";
-    const hasNativeImageModel =
-      builtin.capabilities.includes("image_generation") ||
-      Boolean(modelMeta?.probedCapabilities?.includes("image_generation"));
-    const imageGenMode: EffectiveImageGenMode =
-      entry.cells.image_generation !== undefined
-        ? hasNativeImageModel
-          ? "native_model"
-          : provCaps.includes("native_image_gen")
-            ? "cli_tool"
-            : "none"
-        : "none";
-    const hasNativeVideoModel =
-      builtin.capabilities.includes("video_generation") ||
-      Boolean(modelMeta?.probedCapabilities?.includes("video_generation"));
-    const videoGenMode: EffectiveVideoGenMode =
-      entry.cells.video_generation !== undefined
-        ? hasNativeVideoModel
-          ? "native_model"
-          : provCaps.includes("native_video_gen")
-            ? "cli_tool"
-            : "none"
-        : "none";
-
-    let hardMissingCapReason: string | null = null;
-    const missingSoftCaps: string[] = [];
-    for (const col of matrixRequired) {
-      if (entry.cells[col] === undefined) {
-        if (isHardMatrixCapability(col)) {
-          hardMissingCapReason = `矩阵「${col}」为 —（不承担）`;
-          break;
-        }
-        missingSoftCaps.push(col);
-        continue;
-      }
-      if (col === "vision" && visionMode === "none") {
-        hardMissingCapReason = "CLI 不支持传图或读图降级";
-        break;
-      }
-      if (col === "image_generation" && imageGenMode === "none") {
-        hardMissingCapReason = "模型非原生生图且所属 CLI 无生图工具";
-        break;
-      }
-      if (col === "video_generation" && videoGenMode === "none") {
-        hardMissingCapReason = "模型非原生生视频且所属 CLI 无视频工具";
-        break;
-      }
+    const sup = resolveEntrySupportedCapabilities(entry, provCaps, modelMeta, builtin);
+    if (needsGeneralAgent && !sup.generalAgent) {
+      pushSkip(prov.id, modelId, "missing_required_capability", "专用媒体模型不参与常规对话与代码调度");
+      continue;
     }
-    if (!hardMissingCapReason) {
-      for (const mk of metaRequired) {
-        if (mk === "tool_calling" && (!meta.toolCalling || !provCaps.includes("mcp_tools"))) {
-          hardMissingCapReason = "缺少 tool_calling 工具调用能力或 CLI 不支持 MCP";
-          break;
-        }
-        if (mk === "long_context" && !meta.longContext) {
-          hardMissingCapReason = "缺少 long_context 长上下文属性";
-          break;
-        }
-        if (mk === "fast_low_cost" && !meta.fastLowCost) {
-          hardMissingCapReason = "缺少 fast_low_cost 轻量属性";
-          break;
-        }
-      }
+    if (needsVision && sup.vision === "none") {
+      pushSkip(prov.id, modelId, "missing_required_capability", "不支持视觉读图");
+      continue;
     }
-    if (hardMissingCapReason) {
-      pushSkip(prov.id, modelId, "missing_required_capability", hardMissingCapReason);
+    if (needsImageGen && sup.imageGeneration === "none") {
+      pushSkip(prov.id, modelId, "missing_required_capability", "不支持图像生成");
+      continue;
+    }
+    if (needsVideoGen && sup.videoGeneration === "none") {
+      pushSkip(prov.id, modelId, "missing_required_capability", "不支持视频生成");
       continue;
     }
 
-    if (missingSoftCaps.length > 0) {
-      const presentRequired = matrixRequired.filter((col) => entry.cells[col] !== undefined);
-      const softEffectiveTier = computeMatrixEffectiveTier(entry.cells, presentRequired);
-      const softCandidate: MatrixCandidate = {
-        rowIndex,
-        entry,
-        provider: prov,
-        providerCaps: provCaps,
-        model: modelMeta,
-        poolId,
-        poolKey,
-        canonical: getCanonical(modelId),
-        meta,
-        effectiveTier: softEffectiveTier,
-        visionMode,
-        imageGenMode,
-        videoGenMode,
-        isHealthy: true,
-      };
-      softBypassEligibleByKey.set(
-        `${prov.id.toLowerCase()}::${modelId.toLowerCase()}`,
-        { cand: softCandidate, missingSoftCaps },
-      );
-      if (softCandidate.meta.toolCalling && entry.cells.text !== undefined) {
-        softFallbackCandidates.push({ cand: softCandidate, missingSoftCaps });
-      }
-      pushSkip(
-        prov.id,
-        modelId,
-        "missing_required_capability",
-        `矩阵「${missingSoftCaps.join(" + ")}」为 —（不承担）`,
-      );
-      continue;
-    }
-
-    const effectiveTier = computeMatrixEffectiveTier(entry.cells, matrixRequired);
+    const roleTier = resolveEntryRoleTier(entry, builtin);
+    const freeTierLimited = Boolean(entry.freeTierLimited ?? entry.isFreeTierHint);
+    const effectiveTier = roleTierToTaskDifficulty(roleTier);
     const canonical = getCanonical(modelId);
-    const candidate: MatrixCandidate = {
+
+    const candidate: SchemeBCandidate = {
       rowIndex,
       entry,
       provider: prov,
@@ -2622,68 +2684,19 @@ export function resolveModelPoolDispatch(
       canonical,
       meta,
       effectiveTier,
-      visionMode,
-      imageGenMode,
-      videoGenMode,
+      visionMode: sup.vision,
+      imageGenMode: sup.imageGeneration,
+      videoGenMode: sup.videoGeneration,
+      roleTier,
+      freeTierLimited,
+      generalAgent: sup.generalAgent,
       isHealthy: true,
     };
-    hardEligibleByKey.set(
-      `${prov.id.toLowerCase()}::${modelId.toLowerCase()}`,
-      candidate,
-    );
-
-    const isFreeGuarded =
-      Boolean(entry.isFreeTierHint) &&
-      difficultyRank(effectiveTier) <= difficultyRank("low");
-    if (!allowFreeTier && isFreeGuarded && difficulty !== "low") {
-      pushSkip(prov.id, modelId, "free_tier_blocked", "免费受限档模型已被严格难度保护拦截");
-      continue;
-    }
-
-    const isSameModelFailoverMatch =
-      request.phase === "quota_failover" &&
-      Boolean(currentCanonical) &&
-      !request.contextHints?.heterogeneousFrom &&
-      Boolean(canonical) &&
-      (canonical === currentCanonical ||
-        (stripModelVariantSuffix(canonical) === currentVariantBase &&
-          effectiveTier === currentEffectiveTier));
-
-    if (
-      policy.strictCapabilityFloor &&
-      difficultyRank(effectiveTier) < difficultyRank(difficulty)
-    ) {
-      if (isSameModelFailoverMatch) {
-        sameModelCandidates.push(candidate);
-      }
-      downgradeCandidates.push(candidate);
-      pushSkip(
-        prov.id,
-        modelId,
-        "below_difficulty_floor",
-        `有效难度 (${effectiveTier}) 低于任务要求 (${difficulty})`,
-      );
-      continue;
-    }
-
-    if (
-      !allowUpwardBorrow &&
-      !isEscalate &&
-      difficultyRank(effectiveTier) > difficultyRank(difficulty)
-    ) {
-      pushSkip(
-        prov.id,
-        modelId,
-        "upward_borrow_disabled",
-        `已关闭向上借档（该行有效难度 ${effectiveTier} 高于目标 ${difficulty}）`,
-      );
-      continue;
-    }
-
     eligible.push(candidate);
+    eligibleByKey.set(`${prov.id.toLowerCase()}::${modelId.toLowerCase()}`, candidate);
   }
 
-  // Heterogeneous 3-tier relaxation strictly within matrix rows
+  // ─── Step 3: Heterogeneous Narrowing (When Requested) ──────────────────────
   const heteroRef = request.contextHints?.heterogeneousFrom;
   let poolCandidates = eligible;
   if (heteroRef && eligible.length > 0) {
@@ -2712,53 +2725,72 @@ export function resolveModelPoolDispatch(
     poolCandidates = chosen;
   }
 
-  const bandOrder = buildMatrixBandOrder(difficulty, bias, allowUpwardBorrow || isEscalate);
-  const sortWithinBand = (list: MatrixCandidate[]): MatrixCandidate[] => {
-    return [...list].sort((a, b) => {
-      if (bias === "economy") {
-        const af = a.meta.fastLowCost ? 1 : 0;
-        const bf = b.meta.fastLowCost ? 1 : 0;
-        if (bf !== af) return bf - af;
+  // ─── Step 4: Strategy Ranking (rowIndex Is First-Class Citizen) ────────────
+  const rankCandidates = (list: SchemeBCandidate[]): Array<{ cand: SchemeBCandidate; band: "exact" | "borrow" | "bias" }> => {
+    const sorted = [...list].sort((a, b) => {
+      if (!needsGeneralAgent) {
+        return a.rowIndex - b.rowIndex;
       }
-      if (hasImages) {
-        const av = a.visionMode === "native" ? 1 : 0;
-        const bv = b.visionMode === "native" ? 1 : 0;
-        if (bv !== av) return bv - av;
+      if (strategy === "priority_order") {
+        if (targetRoleTier !== "light") {
+          const af = a.freeTierLimited ? 1 : 0;
+          const bf = b.freeTierLimited ? 1 : 0;
+          if (af !== bf) return af - bf;
+        }
+        return a.rowIndex - b.rowIndex;
       }
-      if (preferredMatrixSet.size > 0 || preferredMetaSet.size > 0) {
-        const ap = countPreferredMatches(a, preferredMatrixSet, preferredMetaSet);
-        const bp = countPreferredMatches(b, preferredMatrixSet, preferredMetaSet);
-        if (bp !== ap) return bp - ap;
+      if (strategy === "quality_first") {
+        const bucket = (x: SchemeBCandidate) => {
+          if (x.freeTierLimited) return 3;
+          if (x.roleTier === "deep") return 0;
+          if (x.roleTier === "primary" || x.roleTier === "auto") return 1;
+          return 2;
+        };
+        const bd = bucket(a) - bucket(b);
+        return bd !== 0 ? bd : a.rowIndex - b.rowIndex;
       }
-      return a.rowIndex - b.rowIndex;
+      // smart_tier (default)
+      const bucket = (x: SchemeBCandidate) => {
+        if (targetRoleTier === "light") {
+          if (x.roleTier === "light" || x.roleTier === "auto") return 0;
+          return 1;
+        }
+        if (x.freeTierLimited) return 2;
+        if (x.roleTier === targetRoleTier || x.roleTier === "auto") return 0;
+        return 1;
+      };
+      const bd = bucket(a) - bucket(b);
+      return bd !== 0 ? bd : a.rowIndex - b.rowIndex;
     });
+
+    return sorted.map((cand) => ({
+      cand,
+      band:
+        strategy === "quality_first" && cand.roleTier === "deep"
+          ? "bias"
+          : cand.roleTier === targetRoleTier || cand.roleTier === "auto"
+            ? "exact"
+            : "borrow",
+    }));
   };
 
-  const orderedRanked: Array<{ cand: MatrixCandidate; band: "exact" | "borrow" | "bias" }> = [];
-  const usedIndices = new Set<number>();
-  for (const band of bandOrder) {
-    const inBand = sortWithinBand(
-      poolCandidates.filter((c) => c.effectiveTier === band),
-    );
-    const bandKind: "exact" | "borrow" | "bias" =
-      band === difficulty
-        ? "exact"
-        : bias === "quality" && difficulty === "medium" && band === "high"
-          ? "bias"
-          : "borrow";
-    for (const c of inBand) {
-      usedIndices.add(c.rowIndex);
-      orderedRanked.push({ cand: c, band: bandKind });
-    }
-  }
-  for (const c of sortWithinBand(poolCandidates)) {
-    if (!usedIndices.has(c.rowIndex)) {
-      orderedRanked.push({ cand: c, band: c.effectiveTier === difficulty ? "exact" : "borrow" });
-    }
-  }
+  const orderedRanked = rankCandidates(poolCandidates);
+
+  const strategyLabelMap: Record<DispatchStrategy, string> = {
+    smart_tier: "智能分档",
+    priority_order: "顺序优先",
+    quality_first: "质量优先",
+  };
+  const roleTierLabelMap: Record<ModelRoleTier, string> = {
+    deep: "深度",
+    primary: "主力",
+    light: "轻量",
+    auto: "自动",
+    media_only: "专用媒体",
+  };
 
   const finalizeSelection = (
-    picked: MatrixCandidate,
+    picked: SchemeBCandidate,
     source: DispatchSelectionSource,
     desiredEffort: string | null | undefined,
     reasonDetail?: string,
@@ -2801,12 +2833,12 @@ export function resolveModelPoolDispatch(
       if (fallbackPreview.length >= 5) break;
     }
 
-    const imageGenVia: ImageGenerationVia | undefined = matrixRequiredSet.has("image_generation")
+    const imageGenVia: ImageGenerationVia | undefined = needsImageGen
       ? picked.imageGenMode === "cli_tool"
         ? "cli_tool"
         : "native_model"
       : undefined;
-    const videoGenVia: VideoGenerationVia | undefined = matrixRequiredSet.has("video_generation")
+    const videoGenVia: VideoGenerationVia | undefined = needsVideoGen
       ? picked.videoGenMode === "cli_tool"
         ? "cli_tool"
         : "native_model"
@@ -2826,32 +2858,43 @@ export function resolveModelPoolDispatch(
           ? `${picked.provider.displayName || picked.provider.id} 视频工具`
           : undefined;
 
-    const matchedCapabilities: ModelCapabilityId[] = [
-      ...matrixRequired.filter((col) => picked.entry.cells[col] !== undefined),
-      ...metaRequired,
-    ];
-    const sourceLabelMap: Record<DispatchSelectionSource, string> = {
-      explicit_override: "显式指定",
-      same_cli_same_model_pool: "同 CLI 换池接力",
-      cross_cli_same_model: "跨 CLI 同款接力",
-      activity_preferred: "活动首选",
-      capability_pool_ladder: "能力梯队顺位",
-      tier_upward_borrow: "同能力向上借档",
-      auto_scored_catalog: "能力目录自动打分",
-      stopped_no_qualified: "无合格候选",
-      matrix_exact_match: "矩阵精确匹配",
-      matrix_upward_borrow: "矩阵向上借档",
-      matrix_quality_bias: "质量优先升档",
-      matrix_economy_fast: "省流轻量优先",
-      matrix_retry_effort_bump: "高难重试升强度",
-      matrix_downgrade_fallback: "矩阵池内可控降级",
-      matrix_soft_capability_fallback: "池内软能力降级",
-      stopped_matrix_empty: "尚未选择模型",
-    };
-    const tagsDesc = matrixRequired.length > 0 ? matrixRequired.join(" + ") : "通用";
-    const reasonSummary =
-      reasonDetail ??
-      `已按矩阵 [${tagsDesc}] · ${difficulty} 通过${sourceLabelMap[source]}选中 #${picked.rowIndex + 1} ${picked.provider.id} / ${picked.entry.modelId}${resolvedEffort ? `（${resolvedEffort}）` : ""}。`;
+    const matchedCapabilities: ModelCapabilityId[] = [...physicalRequiredTags];
+    if (needsGeneralAgent) {
+      matchedCapabilities.push("text");
+    }
+
+    const tierSpillover =
+      needsGeneralAgent &&
+      strategy === "smart_tier" &&
+      source === "model_pool_dispatch" &&
+      picked.roleTier !== targetRoleTier &&
+      picked.roleTier !== "auto";
+    const defaultReason =
+      source === "explicit_override"
+        ? `已按指定命中 #${picked.rowIndex + 1} ${picked.provider.id} / ${picked.entry.modelId}${resolvedEffort ? `（${resolvedEffort}）` : ""}。`
+        : source === "same_cli_same_model_pool"
+          ? `同 CLI 换池接力命中 #${picked.rowIndex + 1} ${picked.provider.id} / ${picked.entry.modelId}。`
+          : source === "cross_cli_same_model"
+            ? `跨 CLI 同款接力命中 #${picked.rowIndex + 1} ${picked.provider.id} / ${picked.entry.modelId}。`
+            : !needsGeneralAgent
+              ? `按${needsImageGen ? "图像生成" : "视频生成"}支持条件与池顺序，命中 #${picked.rowIndex + 1} ${picked.provider.id} / ${picked.entry.modelId}。`
+              : tierSpillover
+                ? `池内暂无可用「${roleTierLabelMap[targetRoleTier]}」档模型，按总优先级顺延命中 #${picked.rowIndex + 1} ${picked.provider.id} / ${picked.entry.modelId}（${roleTierLabelMap[picked.roleTier]}）。`
+                : `按「${strategyLabelMap[strategy]}」命中 #${picked.rowIndex + 1} ${picked.provider.id} / ${picked.entry.modelId}（${roleTierLabelMap[picked.roleTier]}${resolvedEffort ? ` · ${resolvedEffort}` : ""}）。`;
+
+    const realImageFallbackNotice: ModelDegradationNotice | undefined =
+      degradedFrom ??
+      (hasImages && request.allowTextFallbackForImages && picked.visionMode === "none"
+        ? {
+            requestedProviderId: currentProviderId || picked.provider.id,
+            requestedModelId: currentModelId || null,
+            effectiveProviderId: picked.provider.id,
+            effectiveModelId: picked.entry.modelId,
+            reasonCode: "vision_text_fallback",
+            reasonSummary: `当前池内无可用视觉模型，已按纯文本模式继续执行（未读取图片内容）。`,
+            capabilityLoss: ["vision"],
+          }
+        : undefined);
 
     return {
       resolved: true,
@@ -2870,66 +2913,15 @@ export function resolveModelPoolDispatch(
         ...(videoGenVia !== undefined ? { videoGenVia, videoGenSource } : {}),
       },
       selectionSource: source,
-      reasonSummary,
+      reasonSummary: reasonDetail ?? defaultReason,
       effectiveRequirement,
       fallbackPreview,
       skippedCandidates,
-      ...(degradedFrom ? { degradedFrom } : {}),
+      ...(realImageFallbackNotice ? { degradedFrom: realImageFallbackNotice } : {}),
     };
   };
 
-  // ─── Step 3: Quota Failover F1/F2 (Strictly Inside Matrix) ────────────────
-  if (request.phase === "quota_failover" && currentCanonical) {
-    const sameCanonical = (c: MatrixCandidate, allowVariant: boolean) => {
-      if (!c.canonical) return false;
-      if (c.canonical === currentCanonical) return true;
-      if (!allowVariant) return false;
-      return (
-        stripModelVariantSuffix(c.canonical) === currentVariantBase &&
-        c.effectiveTier === currentEffectiveTier
-      );
-    };
-    const failoverPool = heteroRef
-      ? poolCandidates
-      : [...poolCandidates, ...sameModelCandidates].filter(
-          (item, idx, arr) => arr.findIndex((x) => x.rowIndex === item.rowIndex) === idx,
-        );
-
-    if (policy.preferSameCli) {
-      for (const allowVariant of [false, true]) {
-        const hit = failoverPool.find(
-          (c) =>
-            c.provider.id === currentProviderId &&
-            c.poolKey !== currentPoolKey &&
-            sameCanonical(c, allowVariant),
-        );
-        if (hit) {
-          return finalizeSelection(
-            hit,
-            "same_cli_same_model_pool",
-            request.currentTarget?.effort,
-          );
-        }
-      }
-    }
-    if (policy.autoSameModelCrossProvider) {
-      for (const allowVariant of [false, true]) {
-        const hit = failoverPool.find(
-          (c) => c.provider.id !== currentProviderId && sameCanonical(c, allowVariant),
-        );
-        if (hit) {
-          return finalizeSelection(
-            hit,
-            "cross_cli_same_model",
-            request.currentTarget?.effort,
-          );
-        }
-      }
-    }
-  }
-
-  // ─── Step 4: Ranked Selection ─────────────────────────────────────────────
-  // 4.1 Explicit override (supports modelId-only unique pool lookup & soft-tag bypass)
+  // ─── Step 5: Explicit Override (Must Be In-Pool & Physically Capable) ──────
   const explicit = request.contextHints?.explicitOverride;
   if (
     (explicit?.providerId?.trim() || explicit?.modelId?.trim()) &&
@@ -2954,13 +2946,13 @@ export function resolveModelPoolDispatch(
       : false;
 
     if (!inPool) {
-      pushSkip(expProv || "unknown", expModel, "not_in_pool", "该模型不在「我的模型」矩阵中");
+      pushSkip(expProv || "unknown", expModel, "not_in_pool", "该模型不在模型池中");
       if (request.phase === "manual_handoff" || request.strictExplicitOverride) {
         const unselectedMatchingCount = countAnonymousUnselectedMatches();
         return {
           resolved: false,
           selectionSource: "stopped_no_qualified",
-          reasonSummary: `指定目标不在已选模型矩阵中，已拒绝执行未选模型。`,
+          reasonSummary: "指定模型不在模型池中，已拒绝调度未加入的模型。",
           effectiveRequirement,
           fallbackPreview: [],
           skippedCandidates,
@@ -2969,42 +2961,19 @@ export function resolveModelPoolDispatch(
         };
       }
     } else {
-      const hardHit = expModel
-        ? hardEligibleByKey.get(`${expProv.toLowerCase()}::${expModel.toLowerCase()}`)
-        : Array.from(hardEligibleByKey.values()).find(
+      const hit = expModel
+        ? eligibleByKey.get(`${expProv.toLowerCase()}::${expModel.toLowerCase()}`)
+        : Array.from(eligibleByKey.values()).find(
             (c) => c.provider.id.toLowerCase() === expProv.toLowerCase(),
           );
-      if (hardHit) {
-        return finalizeSelection(hardHit, "explicit_override", explicit.effort);
-      }
-      const softHit = expModel
-        ? softBypassEligibleByKey.get(`${expProv.toLowerCase()}::${expModel.toLowerCase()}`)
-        : Array.from(softBypassEligibleByKey.values()).find(
-            (item) => item.cand.provider.id.toLowerCase() === expProv.toLowerCase(),
-          );
-      if (softHit) {
-        const degradedFrom: ModelDegradationNotice = {
-          requestedProviderId: expProv,
-          requestedModelId: expModel || null,
-          effectiveProviderId: softHit.cand.provider.id,
-          effectiveModelId: softHit.cand.entry.modelId,
-          reasonCode: "explicit_override_soft_capability_bypass",
-          reasonSummary: `已按显式指定调度 ${softHit.cand.provider.id} / ${softHit.cand.entry.modelId}（缺少软能力标签：${softHit.missingSoftCaps.join(" + ")}）。`,
-          capabilityLoss: softHit.missingSoftCaps,
-        };
-        return finalizeSelection(
-          softHit.cand,
-          "explicit_override",
-          explicit.effort,
-          degradedFrom.reasonSummary,
-          degradedFrom,
-        );
+      if (hit) {
+        return finalizeSelection(hit, "explicit_override", explicit.effort);
       }
       if (request.phase === "manual_handoff" || request.strictExplicitOverride) {
         return {
           resolved: false,
           selectionSource: "stopped_no_qualified",
-          reasonSummary: `显式指定的已选模型 ${expProv}${expModel ? ` / ${expModel}` : ""} 当前冷却、不可用或不满足硬能力要求，未静默降级或丢图。`,
+          reasonSummary: `指定的模型 ${expProv}${expModel ? ` / ${expModel}` : ""} 当前冷却、不可用或不支持当前多模态要求。`,
           effectiveRequirement,
           fallbackPreview: [],
           skippedCandidates,
@@ -3016,36 +2985,76 @@ export function resolveModelPoolDispatch(
     }
   }
 
-  // 4.2 High-difficulty retry_escalate: bump effort in place on current row first
+  // ─── Step 6: Quota Failover Same-Model Relay (Strictly In-Pool) ───────────
+  if (request.phase === "quota_failover" && currentCanonical) {
+    const sameCanonical = (c: SchemeBCandidate, allowVariant: boolean) => {
+      if (!c.canonical) return false;
+      if (c.canonical === currentCanonical) return true;
+      if (!allowVariant) return false;
+      return stripModelVariantSuffix(c.canonical) === currentVariantBase;
+    };
+    if (policy.preferSameCli) {
+      for (const allowVariant of [false, true]) {
+        const hit = poolCandidates.find(
+          (c) =>
+            c.provider.id === currentProviderId &&
+            c.poolKey !== currentPoolKey &&
+            sameCanonical(c, allowVariant),
+        );
+        if (hit) {
+          return finalizeSelection(
+            hit,
+            "same_cli_same_model_pool",
+            request.currentTarget?.effort,
+          );
+        }
+      }
+    }
+    if (policy.autoSameModelCrossProvider) {
+      for (const allowVariant of [false, true]) {
+        const hit = poolCandidates.find(
+          (c) => c.provider.id !== currentProviderId && sameCanonical(c, allowVariant),
+        );
+        if (hit) {
+          return finalizeSelection(
+            hit,
+            "cross_cli_same_model",
+            request.currentTarget?.effort,
+          );
+        }
+      }
+    }
+  }
+
+  // ─── Step 7: High-Difficulty Retry Effort Bump ─────────────────────────────
   if (
     isEscalate &&
     originalDifficulty === "high" &&
     currentProviderId &&
     currentModelId
   ) {
-    const sameHigh = poolCandidates.find(
+    const sameRow = poolCandidates.find(
       (c) =>
         c.provider.id === currentProviderId &&
-        c.entry.modelId.toLowerCase() === currentModelId.toLowerCase() &&
-        c.effectiveTier === "high",
+        c.entry.modelId.toLowerCase() === currentModelId.toLowerCase(),
     );
-    if (sameHigh) {
+    if (sameRow) {
       const higherEffort = pickHigherEffortOption(
-        sameHigh.model?.supportedEfforts,
-        request.currentTarget?.effort ?? sameHigh.entry.defaultEffort ?? sameHigh.model?.defaultEffort,
+        sameRow.model?.supportedEfforts,
+        request.currentTarget?.effort ?? sameRow.entry.defaultEffort ?? sameRow.model?.defaultEffort,
       );
       if (higherEffort) {
         return finalizeSelection(
-          sameHigh,
+          sameRow,
           "matrix_retry_effort_bump",
           higherEffort,
-          `高难重试同模型升档 (${request.currentTarget?.effort || "default"} → ${higherEffort})：#${sameHigh.rowIndex + 1} ${sameHigh.provider.id} / ${sameHigh.entry.modelId}`,
+          `重试提升推理强度（${request.currentTarget?.effort || "default"} → ${higherEffort}）：#${sameRow.rowIndex + 1} ${sameRow.provider.id} / ${sameRow.entry.modelId}`,
         );
       }
     }
   }
 
-  // 4.3 Pick top candidate from ordered bands (preferring a different row on retry_escalate)
+  // ─── Step 8: Pick Top Candidate From Strategy Ranking ──────────────────────
   let rankedToPick = orderedRanked;
   if (isEscalate && currentProviderId && currentModelId) {
     const alt = orderedRanked.filter(
@@ -3061,143 +3070,31 @@ export function resolveModelPoolDispatch(
   }
 
   if (rankedToPick.length > 0) {
-    const winner = rankedToPick[0]!;
-    const source: DispatchSelectionSource =
-      winner.band === "bias"
-        ? "matrix_quality_bias"
-        : winner.band === "borrow"
-          ? "matrix_upward_borrow"
-          : bias === "economy" && winner.cand.meta.fastLowCost
-            ? "matrix_economy_fast"
-            : "matrix_exact_match";
-    return finalizeSelection(winner.cand, source, undefined);
+    return finalizeSelection(rankedToPick[0]!.cand, "model_pool_dispatch", undefined);
   }
 
-  // Optional controlled in-pool difficulty downgrade (never bypasses hard media caps or strict explicit override)
-  if (
-    request.allowDifficultyDowngradeInPool === true &&
-    request.phase !== "manual_handoff" &&
-    !request.strictExplicitOverride &&
-    !matrixRequiredSet.has("image_generation") &&
-    !matrixRequiredSet.has("video_generation") &&
-    downgradeCandidates.length > 0
-  ) {
-    let downgradePool = downgradeCandidates;
-    if (heteroRef) {
-      const heteroCanonical = heteroRef.modelId ? getCanonical(heteroRef.modelId) : "";
-      const tier1 = downgradePool.filter(
-        (c) =>
-          c.provider.id !== heteroRef.providerId &&
-          isHeterogeneousModelFamily(heteroCanonical, c.canonical),
-      );
-      const tier2 = downgradePool.filter((c) => c.provider.id !== heteroRef.providerId);
-      const tier3 = downgradePool.filter((c) =>
-        isHeterogeneousModelFamily(heteroCanonical, c.canonical),
-      );
-      downgradePool =
-        tier1.length > 0 ? tier1 : tier2.length > 0 ? tier2 : tier3.length > 0 ? tier3 : downgradePool;
-    }
-    const sortedDowngrades = [...downgradePool].sort((a, b) => {
-      const rankDiff = difficultyRank(b.effectiveTier) - difficultyRank(a.effectiveTier);
-      if (rankDiff !== 0) return rankDiff;
-      return sortWithinBand([a, b])[0] === a ? -1 : 1;
-    });
-    const winner = sortedDowngrades[0]!;
-    const degradedFrom: ModelDegradationNotice = {
-      requestedProviderId: request.currentTarget?.providerId?.trim() || winner.provider.id,
-      requestedModelId: request.currentTarget?.modelId?.trim() || null,
-      effectiveProviderId: winner.provider.id,
-      effectiveModelId: winner.entry.modelId,
-      reasonCode: "matrix_downgrade_fallback",
-      reasonSummary: `当前矩阵无满足 ${difficulty} 难度的可用候选，已在已选池内可控降级至 ${winner.provider.id} / ${winner.entry.modelId}（有效难度 ${winner.effectiveTier}）。`,
-      capabilityLoss: [`difficulty:${difficulty}->${winner.effectiveTier}`],
-    };
-    return finalizeSelection(
-      winner,
-      "matrix_downgrade_fallback",
-      undefined,
-      degradedFrom.reasonSummary,
-      degradedFrom,
-    );
-  }
-
-  // Step 5b: Optional controlled in-pool soft capability fallback (strictly within selected pool, NEVER bypasses hard caps)
-  if (
-    request.allowSoftCapabilityFallbackInPool === true &&
-    request.phase !== "manual_handoff" &&
-    !request.strictExplicitOverride &&
-    !matrixRequiredSet.has("image_generation") &&
-    !matrixRequiredSet.has("video_generation") &&
-    !(hasImages && !request.allowTextFallbackForImages) &&
-    softFallbackCandidates.length > 0
-  ) {
-    const sortedSoft = [...softFallbackCandidates].sort((a, b) => {
-      const aMcp = a.cand.providerCaps.includes("mcp_tools") ? 1 : 0;
-      const bMcp = b.cand.providerCaps.includes("mcp_tools") ? 1 : 0;
-      if (bMcp !== aMcp) return bMcp - aMcp;
-      const aCurrent =
-        currentProviderId &&
-        a.cand.provider.id === currentProviderId &&
-        (!currentModelId || a.cand.entry.modelId.toLowerCase() === currentModelId.toLowerCase())
-          ? 1
-          : 0;
-      const bCurrent =
-        currentProviderId &&
-        b.cand.provider.id === currentProviderId &&
-        (!currentModelId || b.cand.entry.modelId.toLowerCase() === currentModelId.toLowerCase())
-          ? 1
-          : 0;
-      if (bCurrent !== aCurrent) return bCurrent - aCurrent;
-      const aCoding = a.cand.entry.cells.coding !== undefined ? 1 : 0;
-      const bCoding = b.cand.entry.cells.coding !== undefined ? 1 : 0;
-      if (bCoding !== aCoding) return bCoding - aCoding;
-      const tierDiff = difficultyRank(b.cand.effectiveTier) - difficultyRank(a.cand.effectiveTier);
-      if (tierDiff !== 0) return tierDiff;
-      return a.cand.rowIndex - b.cand.rowIndex;
-    });
-    const best = sortedSoft[0]!;
-    const degradedFrom: ModelDegradationNotice = {
-      requestedProviderId: request.currentTarget?.providerId?.trim() || best.cand.provider.id,
-      requestedModelId: request.currentTarget?.modelId?.trim() || null,
-      effectiveProviderId: best.cand.provider.id,
-      effectiveModelId: best.cand.entry.modelId,
-      reasonCode: "matrix_soft_capability_fallback",
-      reasonSummary: `当前已选模型池无满足 [${best.missingSoftCaps.join(" + ")}] 标签的可用模型，已在已选池内软降级至 ${best.cand.provider.id} / ${best.cand.entry.modelId}（满足基础文本与工具调用）。`,
-      capabilityLoss: [...best.missingSoftCaps],
-    };
-    return finalizeSelection(
-      best.cand,
-      "matrix_soft_capability_fallback",
-      undefined,
-      degradedFrom.reasonSummary,
-      degradedFrom,
-    );
-  }
-
-  // ─── Step 6: Terminal Stop Explanation ────────────────────────────────────
+  // ─── Step 9: Terminal Stop (Only When Physically Unsatisfiable or All Cooled) ─
   const unselectedMatchingCount = countAnonymousUnselectedMatches();
   const hasCooled = skippedCandidates.some(
     (s) => s.reason === "pool_cooldown" || s.reason === "visited_pool",
   );
-  const hasBorrowBlocked = skippedCandidates.some(
-    (s) => s.reason === "upward_borrow_disabled",
-  );
-  const hasMissingCap = skippedCandidates.some(
-    (s) => s.reason === "missing_required_capability",
-  );
-  const actionHint: DispatchActionHint = hasBorrowBlocked
-    ? "enable_upward_borrow"
-    : hasCooled && !hasMissingCap
-      ? "clear_cooldown"
-      : "configure_matrix_cell";
-  const baseMsg = hasBorrowBlocked
-    ? `当前矩阵没有有效难度恰好为 ${difficulty} 的候选，且已关闭向上借档（可开启向上借档或将某格调整为 ${difficulty}）。`
+  const missingMediaLabel = needsImageGen
+    ? "图像生成"
+    : needsVideoGen
+      ? "视频生成"
+      : needsVision
+        ? "视觉"
+        : "";
+  const actionHint: DispatchActionHint =
+    hasCooled && !missingMediaLabel ? "clear_cooldown" : "configure_matrix_cell";
+  const baseMsg = missingMediaLabel
+    ? `当前模型池内没有可用的${missingMediaLabel}模型（请添加或等待冷却恢复）。`
     : hasCooled
-      ? `矩阵内符合条件的模型当前均处于冷却或已试池（${skippedCandidates.length} 个候选被跳过）。`
-      : `当前矩阵未找到满足 [${matrixRequired.join(" + ") || "通用"}] · ${difficulty} 的可用模型，已停止调度。`;
+      ? `当前模型池内可用模型均处于冷却或已尝试过（已跳过 ${skippedCandidates.length} 个候选）。`
+      : "当前模型池内没有可用健康模型，请检查 CLI 连接或添加模型。";
   const reasonSummary =
     unselectedMatchingCount > 0
-      ? `${baseMsg} 在「+ 选择模型」中还有 ${unselectedMatchingCount} 个可用模型未加入，点击打开勾选。`
+      ? `${baseMsg} 在「+ 添加模型」中还有 ${unselectedMatchingCount} 个可用模型未加入。`
       : baseMsg;
 
   return {
@@ -3252,6 +3149,7 @@ export function migrateV2ToV3ModelPool(
     input.dispatchPreset === "quality" || input.dispatchPreset === "economy"
       ? input.dispatchPreset
       : "balanced";
+  const dispatchStrategy = mapLegacyBiasToDispatchStrategy(dispatchBias);
   const hasProbedModels = input.providers.some(
     (p) => Array.isArray(p.models) && p.models.length > 0,
   );
@@ -3262,6 +3160,7 @@ export function migrateV2ToV3ModelPool(
         preferredFamilies: [],
         customTags: [],
         dispatchBias,
+        dispatchStrategy,
         pinnedCoordinator: null,
         newModelPolicy: "catalog_only",
       },
@@ -3336,6 +3235,7 @@ export function migrateV2ToV3ModelPool(
         preferredFamilies: [],
         customTags: [],
         dispatchBias,
+        dispatchStrategy,
         pinnedCoordinator: null,
         newModelPolicy: "catalog_only",
       },
@@ -3445,7 +3345,7 @@ export function migrateV2ToV3ModelPool(
     }
 
     seededKeys.add(key);
-    entries.push({
+    const migratedEntry: ModelPoolEntry = {
       providerId,
       modelId,
       cells,
@@ -3455,8 +3355,10 @@ export function migrateV2ToV3ModelPool(
           ? { defaultEffort: model.defaultEffort }
           : {}),
       ...(Object.keys(meta).length > 0 ? { meta } : {}),
-      ...(isFree ? { isFreeTierHint: true } : {}),
-    });
+      ...(isFree ? { isFreeTierHint: true, freeTierLimited: true } : {}),
+    };
+    migratedEntry.roleTier = resolveEntryRoleTier(migratedEntry, builtin);
+    entries.push(migratedEntry);
   };
 
   const activePref = (actId: DispatchActivityId) =>
@@ -3499,6 +3401,7 @@ export function migrateV2ToV3ModelPool(
       preferredFamilies: [],
       customTags: [],
       dispatchBias,
+      dispatchStrategy,
       pinnedCoordinator,
       newModelPolicy: "catalog_only",
     },

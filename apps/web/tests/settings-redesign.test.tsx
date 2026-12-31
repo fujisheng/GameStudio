@@ -331,12 +331,10 @@ describe("StudioSettingsView minimalist Codex-style redesign (TDD)", () => {
     expect(settingsView.querySelectorAll("datalist")).toHaveLength(0);
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 
+    await user.click(within(settingsView).getByTestId("dispatch-strategy-quality_first"));
     await user.click(within(settingsView).getByTestId("settings-global-dispatch-prefs-toggle"));
-    const biasSel = within(settingsView).getByTestId("settings-dispatch-bias-select");
     const pinnedSel = within(settingsView).getByTestId("settings-pinned-coordinator-select");
-    expect(biasSel).toHaveAttribute("role", "combobox");
     expect(pinnedSel).toHaveAttribute("role", "combobox");
-    await selectStudioOption(user, biasSel, "quality");
 
     // Switch to dispatch tab -> maxConcurrentWorkers uses StudioSelect combobox
     await user.click(screen.getByTestId("settings-nav-dispatch"));

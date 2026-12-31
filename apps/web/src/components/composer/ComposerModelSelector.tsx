@@ -515,7 +515,7 @@ export function ComposerModelSelector({
                 >
                   <span className="inline-flex min-w-0 items-center gap-1.5">
                     <StudioIcon name="sparkles" size="xs" className="shrink-0 opacity-75" />
-                    <span className="truncate">自动（按能力矩阵调度）</span>
+                    <span className="truncate">自动（按模型池调度）</span>
                   </span>
                   {!modelId.trim() && (
                     <StudioIcon name="check" size="xs" className="shrink-0" />
