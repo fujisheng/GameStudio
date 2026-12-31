@@ -18,6 +18,7 @@ import {
   hasMatchingPersistedUserMessage,
   type PendingTurnRecord,
 } from "../src/lib/dispatch-turn-status";
+import { resetInvalidationBus } from "../src/lib/query/invalidation-bus";
 import { StudioProvider } from "../src/lib/store";
 
 class MockWebSocket {
@@ -383,6 +384,7 @@ function renderChatView(props?: {
 describe("Message send instant feedback & live execution status visibility (TDD)", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    resetInvalidationBus();
     Element.prototype.scrollIntoView = vi.fn();
     MockWebSocket.instances = [];
     vi.stubGlobal("WebSocket", MockWebSocket as unknown as typeof WebSocket);
@@ -811,6 +813,9 @@ describe("Message send instant feedback & live execution status visibility (TDD)
       expect(nextInput).toBeEnabled();
     });
     await user.type(nextInput, "第二条需要恢复草稿的消息");
+    await waitFor(() => {
+      expect(screen.getByTestId("dispatch-chat-send")).toBeEnabled();
+    });
     await user.click(screen.getByTestId("dispatch-chat-send"));
     await waitFor(() => {
       expect(screen.getByTestId("message-execution-status")).toHaveAttribute(
