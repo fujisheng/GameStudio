@@ -318,7 +318,15 @@ describe("Phase 4-1 · Unified Supervisor Spine & Global Multi-Bot UI", () => {
             windowHours: 24,
             inProgressCount: 2,
             completed: [],
-            risksAndBlocked: [],
+            risksAndBlocked: [
+              {
+                itemId: "wi-risk-1",
+                number: 1,
+                title: "联调验证风险",
+                status: "in_progress",
+                note: "待复核",
+              },
+            ],
             needsYou: [],
             summaryMd: "当前 2 项推进中",
           },

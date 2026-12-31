@@ -2378,6 +2378,7 @@ export async function handleExploreTurnEffect(
               requiredTags: ["reasoning"] as ModelCapabilityId[],
               difficulty: "high" as const,
               allowDifficultyDowngradeInPool: true,
+              allowSoftCapabilityFallbackInPool: true,
             }
           : {}),
         phase: "initial",

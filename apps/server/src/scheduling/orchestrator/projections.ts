@@ -33,6 +33,7 @@ import {
   hasSendableChatQuoteContent,
   inferBuiltinModelProfile,
   isExplorePlanConverted,
+  projectProgressCapsuleSummary,
   isModelSelectedInPool,
   isTargetAllowedByPool,
   isTerminalExecutionPhase,
@@ -280,7 +281,12 @@ function mirrorProgressCapsuleToOrgThread(
   host: OrchestratorHost,
   projectId: string,
   tickets: SchedulingTicket[],
-  opts?: { capsuleId?: string | null; sourceDispatchMessageId?: string | null },
+  opts?: {
+    capsuleId?: string | null;
+    sourceDispatchMessageId?: string | null;
+    botTurnId?: string | null;
+    triggerMessageId?: string | null;
+  },
 ): void {
   if (tickets.length === 0) return;
   const primaryMissionId = tickets.find((t) => t.missionId)?.missionId ?? null;
@@ -345,17 +351,9 @@ function mirrorProgressCapsuleToOrgThread(
         nextRetryAt: telemetry?.nextRetryAt ?? recovery?.nextRetryAt ?? null,
       };
     });
-    const doneCount = tickets.filter((t) => t.status === "merged").length;
-    const totalCount = tickets.length;
-    const hasAttention = tickets.some((t) =>
-      ["failed", "blocked", "merge_blocked", "waiting_human"].includes(t.status),
-    );
-    const cardStatus =
-      doneCount === totalCount && totalCount > 0
-        ? "completed"
-        : hasAttention
-          ? "blocked"
-          : "active";
+    const capsuleSummary = projectProgressCapsuleSummary(tickets);
+    const { cardStatus, doneCount, totalCount, failedCount, blockedCount, statusLabelZh } =
+      capsuleSummary;
     const batchId = tickets.find((t) => t.batchId)?.batchId ?? null;
     const capsuleId = opts?.capsuleId ?? null;
     const idempotencyKey = capsuleId
@@ -373,6 +371,7 @@ function mirrorProgressCapsuleToOrgThread(
         missionId: primaryMissionId,
         ownerMemberId: primaryOwnerMemberId,
         workItemId: tickets.find((t) => t.itemId)?.itemId ?? null,
+        replyToMessageId: opts?.triggerMessageId ?? null,
         cardKind: "progress_capsule",
         subject: summaryText,
         bodyMd: summaryText,
@@ -380,6 +379,11 @@ function mirrorProgressCapsuleToOrgThread(
           cardStatus,
           doneCount,
           totalCount,
+          failedCount,
+          blockedCount,
+          ...(statusLabelZh ? { statusLabelZh } : {}),
+          ...(opts?.botTurnId ? { botTurnId: opts.botTurnId } : {}),
+          ...(opts?.triggerMessageId ? { triggerMessageId: opts.triggerMessageId } : {}),
           ...(batchId ? { batchId } : {}),
           ...(capsuleId ? { capsuleMessageId: capsuleId } : {}),
           jobs,
@@ -600,7 +604,9 @@ export function insertDispatchMessage(
 
 export function syncTicketProjection(
   host: OrchestratorHost,
-  ticketId: string): void {
+  ticketId: string,
+  opts?: { botTurnId?: string | null; triggerMessageId?: string | null },
+): void {
   const t = host.engine.getTicket(ticketId);
   if (!t) return;
   const asgs = host.engine.listAssignments(ticketId);
@@ -694,7 +700,11 @@ export function syncTicketProjection(
       host,
       t.projectId,
       groupTickets.length > 0 ? groupTickets : [t],
-      { capsuleId: null },
+      {
+        capsuleId: null,
+        botTurnId: opts?.botTurnId ?? null,
+        triggerMessageId: opts?.triggerMessageId ?? null,
+      },
     );
   }
 }
@@ -773,7 +783,14 @@ export function syncProjectThreadState(
     digest = `${buckets.running} 个工单正在后台推进${waitingDepsCount > 0 ? `（${waitingDepsCount} 个等待前置）` : ""}`;
   } else if (buckets.failed > 0) {
     status = "error";
-    digest = "部分工单受阻，已保留现场工作区";
+    const hasRetainedWorktree = nonArchivedTickets.some(
+      (t) =>
+        Boolean(t.worktreePath?.trim()) &&
+        ["failed", "blocked", "merge_blocked"].includes(t.status),
+    );
+    digest = hasRetainedWorktree
+      ? "部分工单受阻，已保留现场工作区"
+      : "工单执行失败，等待调整模型或重试";
   } else if (buckets.queued > 0 || buckets.retrying > 0) {
     status = "idle";
     digest = `${buckets.queued + buckets.retrying} 个工单等待调度/重试`;

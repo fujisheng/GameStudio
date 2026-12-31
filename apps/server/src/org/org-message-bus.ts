@@ -193,6 +193,7 @@ export interface PostStructuredCardInput {
   bodyMd: string;
   payload?: Record<string, unknown>;
   workItemId?: string | null;
+  replyToMessageId?: string | null;
   authorMemberId?: string | null;
   idempotencyKey?: string | null;
   sourceDispatchMessageId?: string | null;
@@ -481,6 +482,7 @@ export function upsertStructuredCardMessageInDb(
         `UPDATE org_messages
          SET msg_type = ?,
              author_member_id = COALESCE(author_member_id, ?),
+             reply_to_message_id = COALESCE(reply_to_message_id, ?),
              subject = ?,
              body_md = ?,
              payload_json = ?,
@@ -491,6 +493,7 @@ export function upsertStructuredCardMessageInDb(
       ).run(
         msgType,
         resolvedAuthorMemberId,
+        input.replyToMessageId?.trim() || null,
         subject || existing.subject,
         bodyMd,
         stringifyJson(mergedPayload),
@@ -523,13 +526,14 @@ export function upsertStructuredCardMessageInDb(
          id, project_id, thread_id, msg_type, author_member_id, author_user_id,
          reply_to_message_id, work_item_id, subject, body_md, payload_json,
          hop_count, idempotency_key, source_dispatch_message_id, version, created_at
-       ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, 0, ?, ?, 1, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 0, ?, ?, 1, ?)`,
     ).run(
       messageId,
       input.projectId,
       targetThreadId,
       msgType,
       resolvedAuthorMemberId,
+      input.replyToMessageId?.trim() || null,
       input.workItemId ?? null,
       subject,
       bodyMd,
@@ -2982,8 +2986,47 @@ export class OrgMessageBus {
          ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, 0, ?, ?, 1, ?)`,
       );
 
+      const progressCapsuleRows = this.db
+        .prepare(
+          `SELECT payload_json FROM org_messages
+           WHERE thread_id = ? AND json_extract(payload_json, '$.cardKind') = 'progress_capsule'`,
+        )
+        .all(homeThread.id) as Array<{ payload_json: string }>;
+      const capsuleTicketIds = new Set<string>();
+      const capsuleMissionIds = new Set<string>();
+      for (const cr of progressCapsuleRows) {
+        const cp = parseJson<Record<string, unknown>>(cr.payload_json, {});
+        if (typeof cp.missionId === "string" && cp.missionId.trim()) {
+          capsuleMissionIds.add(cp.missionId.trim());
+        }
+        const jobs = Array.isArray(cp.jobs) ? cp.jobs : [];
+        for (const job of jobs) {
+          if (job && typeof job === "object") {
+            const jid = (job as { id?: unknown; ticketId?: unknown }).id ?? (job as { ticketId?: unknown }).ticketId;
+            if (typeof jid === "string" && jid.trim()) {
+              capsuleTicketIds.add(jid.trim());
+            }
+          }
+        }
+      }
+
       for (const dm of pendingRows) {
         const rawPayload = parseJson<Record<string, unknown>>(dm.payload_json, {});
+        if (dm.kind === "error") {
+          const errTicketId =
+            typeof rawPayload.ticketId === "string" ? rawPayload.ticketId.trim() : "";
+          const errMissionId =
+            typeof rawPayload.missionId === "string" ? rawPayload.missionId.trim() : "";
+          if (
+            errTicketId &&
+            (rawPayload.coveredByProgressCapsule === true ||
+              capsuleTicketIds.has(errTicketId) ||
+              (errMissionId && capsuleMissionIds.has(errMissionId)))
+          ) {
+            skipped += 1;
+            continue;
+          }
+        }
         const legacyKey = `legacy-dispatch:${dm.id}`;
         const mentionKey = `dispatch-mention:${dm.id}`;
         const cardDirectKey = `card:${dm.kind}:${dm.id}`;

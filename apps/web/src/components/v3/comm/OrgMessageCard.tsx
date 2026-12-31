@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   EXECUTION_PHASE_META,
   deriveExecutionPhaseFromLegacy,
+  projectProgressCapsuleSummary,
   type ExecutionTelemetry,
   type ModelDegradationNotice,
   type OrgMessage,
@@ -20,6 +21,8 @@ import { InlineMediaThumbnail, MediaLightbox } from "../../media";
 import { ChatAutolinkText } from "../../right-dock/ChatAutolinkText";
 import { StudioTooltip } from "../../ui/StudioTooltip";
 import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
+import { StudioSelect } from "../../ui/StudioSelect";
 import { useIsCompactViewport } from "../../ui/Sheet";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
 
@@ -623,6 +626,14 @@ export function OrgMessageCard({
   const msgMentions = extractMentionsFromOrgMessage(message);
   const [busyAction, setBusyAction] = useState<"approve" | "discard" | null>(null);
   const [busyRecoveryJobId, setBusyRecoveryJobId] = useState<string | null>(null);
+  const [handoffTargetJobId, setHandoffTargetJobId] = useState<string | null>(null);
+  const [handoffSelectedKey, setHandoffSelectedKey] = useState("");
+  const [handoffPoolEntries, setHandoffPoolEntries] = useState<
+    Array<{ providerId: string; modelId: string }>
+  >([]);
+  const [handoffLoading, setHandoffLoading] = useState(false);
+  const [handoffBusy, setHandoffBusy] = useState(false);
+  const [handoffError, setHandoffError] = useState<string | null>(null);
   const [busyGuardrailUnlimited, setBusyGuardrailUnlimited] = useState(false);
   const [guardrailUnlimitedDone, setGuardrailUnlimitedDone] = useState(false);
   const [resolvedState, setResolvedState] = useState<"approved" | "discarded" | null>(null);
@@ -874,9 +885,24 @@ export function OrgMessageCard({
       ].filter((part): part is string => Boolean(part))
     : [];
   const progressItems = hasProgressCapsuleCard ? parseProgressItems(payload) : [];
+  const progressSummary =
+    hasProgressCapsuleCard && progressItems.length > 0
+      ? projectProgressCapsuleSummary(
+          progressItems.map((it) => ({ status: it.ticketStatus || it.status })),
+        )
+      : null;
   const progressCardStatus = hasProgressCapsuleCard
-    ? readString(payload, ["cardStatus", "status"])
+    ? progressSummary?.cardStatus ?? readString(payload, ["cardStatus", "status"])
     : null;
+  const progressStatusLabel = hasProgressCapsuleCard
+    ? progressSummary?.statusLabelZh ||
+      readString(payload, ["statusLabelZh"]) ||
+      (progressCardStatus?.toLowerCase() === "blocked"
+        ? "阻塞中"
+        : progressCardStatus?.toLowerCase() === "failed"
+          ? "已失败"
+          : "")
+    : "";
   const progressBatchCount = hasProgressCapsuleCard
     ? readFirstNumber(payload, ["batchCount", "batches"])
     : null;
@@ -891,13 +917,16 @@ export function OrgMessageCard({
     : null;
   const derivedDoneCount =
     progressCompletedCount ??
+    progressSummary?.doneCount ??
     (progressItems.length > 0
       ? progressItems.filter((it) =>
           ["done", "completed", "succeeded", "merged"].includes(it.status.toLowerCase()),
         ).length
       : null);
   const derivedTotalCount =
-    progressTotalCount ?? (progressItems.length > 0 ? progressItems.length : null);
+    progressTotalCount ??
+    progressSummary?.totalCount ??
+    (progressItems.length > 0 ? progressItems.length : null);
   const decisionOptions = hasDecisionCard ? parseDecisionOptions(payload.options) : [];
   const decisionStatusRaw = hasDecisionCard
     ? (readString(payload, ["cardStatus", "status"]) ?? "").toLowerCase()
@@ -1383,13 +1412,19 @@ export function OrgMessageCard({
                   {workItemKeyLabel} ›
                 </button>
               ) : null}
-              {progressCardStatus?.toLowerCase() === "blocked" ? (
+              {progressStatusLabel &&
+              (progressCardStatus?.toLowerCase() === "blocked" ||
+                progressCardStatus?.toLowerCase() === "failed") ? (
                 <span className="font-sans text-[11px] text-[var(--destructive,var(--gs-danger))]">
-                  阻塞中
+                  {progressStatusLabel}
                 </span>
               ) : null}
               {progressBatchCount !== null ? <span>{progressBatchCount} 批次</span> : null}
-              {derivedDoneCount !== null && derivedTotalCount !== null ? (
+              {derivedDoneCount !== null &&
+              derivedTotalCount !== null &&
+              !(readString(payload, ["title", "label"]) || message.subject || "").includes(
+                `${derivedDoneCount}/${derivedTotalCount}`,
+              ) ? (
                 <span>
                   {derivedDoneCount}/{derivedTotalCount}
                 </span>
@@ -1525,7 +1560,9 @@ export function OrgMessageCard({
                                 data-testid={`org-msg-degraded-${item.jobId}`}
                                 className="shrink-0 text-[11px] text-[var(--warning,var(--gs-warning))]"
                               >
-                                降级自 {degraded.requestedModelId || degraded.requestedProviderId}
+                                {degraded.reasonCode === "matrix_soft_capability_fallback"
+                                  ? "已池内降级"
+                                  : `降级自 ${degraded.requestedModelId || degraded.requestedProviderId}`}
                               </span>
                             </StudioTooltip>
                           ) : null}
@@ -1579,12 +1616,136 @@ export function OrgMessageCard({
                         size="sm"
                         testId={`org-msg-recovery-switch-${message.id}`}
                         className="min-h-[44px] sm:min-h-[28px]"
-                        onClick={() => studio?.openSettings("models")}
+                        onClick={() => {
+                          setHandoffError(null);
+                          setHandoffTargetJobId(recoveryModelItem.item.jobId);
+                          const storeEntries =
+                            studio?.studioSettings?.modelPool?.entries?.map((e) => ({
+                              providerId: e.providerId,
+                              modelId: e.modelId,
+                            })) ?? [];
+                          if (storeEntries.length > 0) {
+                            setHandoffPoolEntries(storeEntries);
+                            setHandoffSelectedKey(
+                              `${storeEntries[0]!.providerId}::${storeEntries[0]!.modelId}`,
+                            );
+                          } else {
+                            setHandoffLoading(true);
+                            void api
+                              .getStudioSettings()
+                              .then((res) => {
+                                const fetched =
+                                  res.settings?.modelPool?.entries?.map((e) => ({
+                                    providerId: e.providerId,
+                                    modelId: e.modelId,
+                                  })) ?? [];
+                                setHandoffPoolEntries(fetched);
+                                if (fetched.length > 0) {
+                                  setHandoffSelectedKey(
+                                    `${fetched[0]!.providerId}::${fetched[0]!.modelId}`,
+                                  );
+                                }
+                              })
+                              .catch((err) => {
+                                setHandoffError(
+                                  err instanceof Error ? err.message : "读取模型池失败",
+                                );
+                              })
+                              .finally(() => setHandoffLoading(false));
+                          }
+                        }}
                       >
                         切换可用模型
                       </Button>
                     ) : null}
                   </div>
+                ) : null}
+
+                {handoffTargetJobId ? (
+                  <Dialog
+                    open
+                    size="sm"
+                    testId="org-msg-handoff-modal"
+                    title="切换可用模型"
+                    description="从当前已选模型池中选择一个可用模型并立即恢复该工单执行。"
+                    onClose={() => {
+                      if (!handoffBusy) setHandoffTargetJobId(null);
+                    }}
+                    footer={
+                      <div className="flex items-center justify-end gap-2">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={handoffBusy}
+                          onClick={() => setHandoffTargetJobId(null)}
+                        >
+                          取消
+                        </Button>
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          loading={handoffBusy}
+                          disabled={handoffBusy || handoffLoading || !handoffSelectedKey}
+                          testId="org-msg-handoff-confirm"
+                          onClick={() => {
+                            const [providerId, ...rest] = handoffSelectedKey.split("::");
+                            const modelId = rest.join("::");
+                            if (!providerId || !handoffTargetJobId) return;
+                            setHandoffBusy(true);
+                            setHandoffError(null);
+                            void api
+                              .manualHandoffTicket(projectId, handoffTargetJobId, {
+                                mode: "manual",
+                                providerId,
+                                modelId,
+                              })
+                              .then(() => {
+                                setHandoffTargetJobId(null);
+                                onActionDone?.();
+                              })
+                              .catch((err) => {
+                                setHandoffError(
+                                  err instanceof Error ? err.message : "切换模型失败",
+                                );
+                              })
+                              .finally(() => setHandoffBusy(false));
+                          }}
+                        >
+                          确认切换并恢复
+                        </Button>
+                      </div>
+                    }
+                  >
+                    <div className="space-y-3">
+                      {handoffLoading ? (
+                        <p className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          正在读取已选模型池…
+                        </p>
+                      ) : handoffPoolEntries.length > 0 ? (
+                        <StudioSelect
+                          value={handoffSelectedKey}
+                          onChange={setHandoffSelectedKey}
+                          options={handoffPoolEntries.map((e) => ({
+                            value: `${e.providerId}::${e.modelId}`,
+                            label: `${e.providerId} / ${e.modelId}`,
+                          }))}
+                          placeholder="选择已选模型"
+                          ariaLabel="目标可用模型"
+                          testId="org-msg-handoff-select"
+                          size="sm"
+                        />
+                      ) : (
+                        <p className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          当前已选模型池为空，请先点击「模型设置」添加模型。
+                        </p>
+                      )}
+                      {handoffError ? (
+                        <p className="text-[11px] text-[var(--destructive,var(--gs-danger))]">
+                          {handoffError}
+                        </p>
+                      ) : null}
+                    </div>
+                  </Dialog>
                 ) : null}
               </div>
             );

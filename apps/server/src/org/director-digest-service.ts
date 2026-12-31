@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import {
+  classifyWorkItemOperationalState,
   formatDirectorDailyDigestMarkdown,
   resolveProjectMilestoneSummary,
   WorkItemStatusSchema,
@@ -82,17 +83,48 @@ export class DirectorDigestService {
       .all(projectId) as DigestWorkItemRow[];
 
     const ticketCountMap = new Map<string, number>();
+    const linkedTicketsByItem = new Map<string, Array<{ id: string; status: string }>>();
+    const ticketStatusById = new Map<string, string>();
+    try {
+      const ticketRows = this.db
+        .prepare(
+          `SELECT id, item_id, status
+           FROM scheduling_tickets
+           WHERE project_id = ? AND archived_at IS NULL`,
+        )
+        .all(projectId) as Array<{ id: string; item_id: string | null; status: string }>;
+      for (const tr of ticketRows) {
+        ticketStatusById.set(tr.id, tr.status);
+        if (tr.item_id) {
+          const list = linkedTicketsByItem.get(tr.item_id) ?? [];
+          if (!list.some((x) => x.id === tr.id)) {
+            list.push({ id: tr.id, status: tr.status });
+            linkedTicketsByItem.set(tr.item_id, list);
+          }
+        }
+      }
+    } catch {
+      // ignore stripped schemas without scheduling_tickets
+    }
+
     const linkRows = this.db
       .prepare(
-        `SELECT l.item_id, COUNT(*) AS cnt
+        `SELECT l.item_id, l.ref
          FROM work_item_links l
          INNER JOIN work_items w ON w.id = l.item_id
-         WHERE w.project_id = ? AND l.kind = 'ticket'
-         GROUP BY l.item_id`,
+         WHERE w.project_id = ? AND l.kind = 'ticket'`,
       )
-      .all(projectId) as Array<{ item_id: string; cnt: number }>;
+      .all(projectId) as Array<{ item_id: string; ref: string }>;
     for (const r of linkRows) {
-      ticketCountMap.set(r.item_id, r.cnt);
+      ticketCountMap.set(r.item_id, (ticketCountMap.get(r.item_id) ?? 0) + 1);
+      const tStatus = ticketStatusById.get(r.ref);
+      if (tStatus) {
+        const list = linkedTicketsByItem.get(r.item_id) ?? [];
+        if (!list.some((x) => x.id === r.ref)) {
+          list.push({ id: r.ref, status: tStatus });
+          linkedTicketsByItem.set(r.item_id, list);
+        }
+      }
     }
 
     const needsYou: DirectorDailyDigestItem[] = [];
@@ -145,11 +177,29 @@ export class DirectorDigestService {
           });
         }
         if (row.status === "in_progress") {
-          const ageHours = Math.max(
-            0,
-            (nowMs - (row.actual_start_at ?? row.created_at)) / HOUR_MS,
-          );
-          inProgressRows.push({ row, ageHours });
+          const linkedTickets = linkedTicketsByItem.get(row.id) ?? [];
+          const opState = classifyWorkItemOperationalState({
+            workItemStatus: row.status,
+            linkedTickets,
+          });
+          if (opState === "risk_blocked") {
+            const hasFailed = linkedTickets.some((t) => t.status === "failed");
+            risksAndBlocked.push({
+              itemId: row.id,
+              number: row.number,
+              title: row.title,
+              status: row.status,
+              note: hasFailed
+                ? "关联工单全部失败，待调整模型或重试"
+                : "关联工单阻塞中",
+            });
+          } else {
+            const ageHours = Math.max(
+              0,
+              (nowMs - (row.actual_start_at ?? row.created_at)) / HOUR_MS,
+            );
+            inProgressRows.push({ row, ageHours });
+          }
         }
       }
     }

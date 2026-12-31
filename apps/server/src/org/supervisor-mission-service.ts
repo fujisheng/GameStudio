@@ -14,6 +14,7 @@ import {
   TokenEconomyModeSchema,
   WorkspacePolicyConfigSchema,
   normalizeWorkspacePolicyConfig,
+  projectMissionOperationalStatus,
   resolveMemberRuntimePolicy,
   type AutoGroupPolicyMode,
   type DelegationPolicyMode,
@@ -660,6 +661,32 @@ export class SupervisorMissionService {
     if (!existing) return null;
     if (existing.status === "open") {
       return this.updateMissionStatus(projectId, missionId, "in_progress", { now });
+    }
+    return existing;
+  }
+
+  syncMissionOperationalStatus(
+    projectId: string | null,
+    missionId: string,
+    opts?: { hasRunningBotTurn?: boolean; now?: number },
+  ): SupervisorMission | null {
+    const existing = this.getMission(projectId, missionId);
+    if (!existing) return null;
+    const tickets = this.db
+      .prepare(
+        `SELECT status FROM scheduling_tickets
+         WHERE mission_id = ? AND archived_at IS NULL`,
+      )
+      .all(missionId) as Array<{ status: string }>;
+    const nextStatus = projectMissionOperationalStatus({
+      currentStatus: existing.status,
+      tickets,
+      hasRunningBotTurn: opts?.hasRunningBotTurn,
+    });
+    if (nextStatus !== existing.status) {
+      return this.updateMissionStatus(projectId, missionId, nextStatus, {
+        now: opts?.now,
+      });
     }
     return existing;
   }

@@ -88,6 +88,8 @@ export interface CreateDirectTicketForMemberInput {
   missionId?: string | null;
   batchId?: string | null;
   worktreeGcAfter?: number | null;
+  botTurnId?: string | null;
+  triggerMessageId?: string | null;
 }
 
 export interface CreateDirectTicketForMemberResult {
@@ -127,7 +129,10 @@ export function createDirectTicketForMember(
     initiatorMemberId: input.initiatorMemberId ?? input.ownerMemberId,
     sessionPurpose: input.sessionPurpose,
   });
-  orchestrator.syncTicketProjection(created.ticketId);
+  orchestrator.syncTicketProjection(created.ticketId, {
+    botTurnId: input.botTurnId ?? null,
+    triggerMessageId: input.triggerMessageId ?? null,
+  });
   orchestrator.syncProjectThreadState(input.projectId);
   orchestrator.deps.onBroadcastDispatchUpdated?.(input.projectId);
   orchestrator.effects.kick();
@@ -167,6 +172,8 @@ export interface CreateBatchTicketsForMemberRequest {
   initiatorMemberId?: string | null;
   missionId?: string | null;
   batchId?: string | null;
+  botTurnId?: string | null;
+  triggerMessageId?: string | null;
   items: BatchTicketsForMemberRequestItem[];
   isHumanActor?: boolean;
 }
@@ -215,7 +222,10 @@ export function createBatchTicketsForMember(
     isHumanActor: input.isHumanActor,
   });
   for (const t of created.tickets) {
-    orchestrator.syncTicketProjection(t.ticketId);
+    orchestrator.syncTicketProjection(t.ticketId, {
+      botTurnId: input.botTurnId ?? null,
+      triggerMessageId: input.triggerMessageId ?? null,
+    });
   }
   orchestrator.syncProjectThreadState(input.projectId);
   orchestrator.deps.onBroadcastDispatchUpdated?.(input.projectId);
@@ -273,11 +283,34 @@ export function createExplorePlanForMember(
   };
 }
 
+const DETERMINISTIC_CONFIG_FAILURE_CATEGORIES = new Set([
+  "model_capability_mismatch",
+  "cli_not_installed",
+  "auth_failed",
+]);
+
 export async function retryTicketForMember(
   orchestrator: SchedulingOrchestrator,
   input: { projectId: string; ticketId: string; reason?: string },
 ): Promise<{ ticketId: string; status: TicketStatus; title: string }> {
-  assertTicketInProject(orchestrator, input.projectId, input.ticketId);
+  const ticket = assertTicketInProject(orchestrator, input.projectId, input.ticketId);
+  if (
+    ticket.errorCategory &&
+    DETERMINISTIC_CONFIG_FAILURE_CATEGORIES.has(ticket.errorCategory)
+  ) {
+    const settingsRow = orchestrator.deps.db
+      .prepare("SELECT updated_at FROM studio_settings WHERE id = 'default' LIMIT 1")
+      .get() as { updated_at?: number | null } | undefined;
+    const settingsUpdatedAt = Number(settingsRow?.updated_at ?? 0);
+    const ticketUpdatedAt = Number(ticket.updatedAt ?? 0);
+    if (!settingsUpdatedAt || settingsUpdatedAt <= ticketUpdatedAt) {
+      throw new ServiceError(
+        `确定性配置失败（${ticket.errorCategory}）且模型/配置未变更，禁止原地盲目重试；请先调用 org_model_pool 检查可用模型或通过手动切换模型修复。`,
+        409,
+        "DETERMINISTIC_FAILURE_RETRY_BLOCKED",
+      );
+    }
+  }
   const updated = await orchestrator.retryTicket(input.projectId, input.ticketId);
   return {
     ticketId: updated.id,

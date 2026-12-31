@@ -82,6 +82,8 @@ export interface GsorgDispatchBridge {
     accessMode?: FileAccessMode;
     targetPaths?: string[];
     fullCheckoutReason?: FullCheckoutReasonCode;
+    botTurnId?: string | null;
+    triggerMessageId?: string | null;
   }) => {
     ticketId: string;
     title?: string;
@@ -96,6 +98,8 @@ export interface GsorgDispatchBridge {
     initiatorMemberId?: string | null;
     missionId?: string | null;
     batchId?: string | null;
+    botTurnId?: string | null;
+    triggerMessageId?: string | null;
     items: Array<{
       itemId?: string | null;
       title: string;
@@ -181,6 +185,16 @@ export interface GsorgDispatchBridge {
     ownerMemberId?: string | null;
     taskType?: string | null;
   } | null;
+  getSelectedModelPool?: () => {
+    schemaVersion: number;
+    mode: string;
+    entries: Array<{
+      providerId: string;
+      modelId: string;
+      cells: Record<string, string>;
+      defaultEffort?: string | null;
+    }>;
+  };
 }
 
 const ExtendedDispatchItemSchema = OrgAgentDispatchDecisionSchema.extend({
@@ -541,6 +555,12 @@ export class GsorgToolExecutor {
       }
       case "org_explore_read": {
         return { plans: this.readGateway.readExplorePlans(ctx.projectId) };
+      }
+      case "org_model_pool": {
+        if (!this.dispatchBridge.getSelectedModelPool) {
+          return { schemaVersion: 3, mode: "matrix", entries: [] };
+        }
+        return this.dispatchBridge.getSelectedModelPool();
       }
 
       // ===== R1 Read Tools =====
@@ -947,6 +967,8 @@ export class GsorgToolExecutor {
             initiatorMemberId: ctx.memberId,
             missionId: batchMissionId,
             batchId: parsedBatch.data.batchId,
+            botTurnId: ctx.botTurnId ?? null,
+            triggerMessageId: ctx.triggerMessageId ?? null,
             items: parsedBatch.data.items.map((item) => ({
               ...item,
               taskType: item.taskType ?? defaultTaskType,
@@ -1073,6 +1095,8 @@ export class GsorgToolExecutor {
           batchId,
           ownerMemberId: ctx.memberId,
           initiatorMemberId: ctx.memberId,
+          botTurnId: ctx.botTurnId ?? null,
+          triggerMessageId: ctx.triggerMessageId ?? null,
           ...wsOpts,
         });
         if (ticket.missionId ?? missionId) {

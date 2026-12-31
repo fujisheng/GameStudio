@@ -61,10 +61,22 @@ export function resolveInterleavedReplyAnchor(
   if (!triggerId || triggerId === msg.id) return null;
   const target = messagesById.get(triggerId);
   if (!target) return null;
-  const prev = index > 0 ? orderedMessages[index - 1] : null;
-  if (prev && prev.id === triggerId) return null;
-  // Also skip if immediately preceded by another Bot reply to the exact same trigger
-  if (prev && resolveMessageTriggerId(prev) === triggerId) return null;
+  // Walk backwards across same-turn replies and non-human status/system/capsule noise;
+  // only emit a reply anchor when an unrelated human message or different turn intervenes.
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const cur = orderedMessages[i]!;
+    if (cur.id === triggerId) return null;
+    if (resolveMessageTriggerId(cur) === triggerId) continue;
+    const isNonHumanNoise =
+      !cur.authorUserId &&
+      cur.authorKind !== "human" &&
+      (!cur.authorMemberId ||
+        cur.msgType === "status" ||
+        cur.msgType === "system" ||
+        isProgressCapsuleMessage(cur));
+    if (isNonHumanNoise) continue;
+    break;
+  }
   return {
     targetId: triggerId,
     preview: formatReplyPreviewSnippet(target.bodyMd || target.subject || "原消息"),
@@ -226,36 +238,56 @@ export function evolveOrgThreadMessages(
     .filter((m) => !absorbedIds.has(m.id))
     .map((m) => mergedOutcomes.get(m.id) ?? m);
 
-  // Causal ordering: if a `progress_capsule` sits immediately before the same turn/mission's
-  // plain Bot reply, swap so conversational text always appears above its progress card.
-  for (let i = 0; i < evolved.length - 1; i += 1) {
-    const cur = evolved[i]!;
-    const next = evolved[i + 1]!;
-    if (!isProgressCapsuleMessage(cur) || !isBotTextReplyCandidate(next)) continue;
-    const sameAuthor =
-      Boolean(cur.authorMemberId && next.authorMemberId && cur.authorMemberId === next.authorMemberId);
-    const curPayload = (cur.payload ?? {}) as Record<string, unknown>;
-    const nextPayload = (next.payload ?? {}) as Record<string, unknown>;
-    const curMission = readNonEmptyString(curPayload, ["missionId"]);
-    const nextMission = readNonEmptyString(nextPayload, ["missionId"]);
-    const curTurn = readNonEmptyString(curPayload, ["botTurnId"]);
-    const nextTurn = readNonEmptyString(nextPayload, ["botTurnId"]);
-    const curTrigger = resolveMessageTriggerId(cur);
-    const nextTrigger = resolveMessageTriggerId(next);
-    const closeInTime =
-      next.createdAt >= cur.createdAt &&
-      next.createdAt - cur.createdAt <= CAUSAL_REORDER_WINDOW_MS;
+  // Causal cluster stable reorder: hoist a Bot's conversational reply ahead of
+  // any earlier same-turn/mission progress_capsule & intervening non-human status/system events
+  // so [human trigger] -> [bot reply] -> [progress_capsule] -> [related events] stays ordered.
+  for (let i = 0; i < evolved.length; i += 1) {
+    const bot = evolved[i]!;
+    if (!isBotTextReplyCandidate(bot)) continue;
+    const botPayload = (bot.payload ?? {}) as Record<string, unknown>;
+    const botMission = readNonEmptyString(botPayload, ["missionId"]);
+    const botTurn = readNonEmptyString(botPayload, ["botTurnId"]);
+    const botTrigger = resolveMessageTriggerId(bot);
 
-    const sameOrigin =
-      (curMission && nextMission && curMission === nextMission) ||
-      (curTurn && nextTurn && curTurn === nextTurn) ||
-      (curTrigger && nextTrigger && curTrigger === nextTrigger) ||
-      (sameAuthor && closeInTime);
+    let insertAt = i;
+    let foundSameClusterCard = false;
+    for (let j = i - 1; j >= 0; j -= 1) {
+      const prev = evolved[j]!;
+      if (prev.authorUserId || prev.authorKind === "human") break;
+      if (isBotTextReplyCandidate(prev)) break;
 
-    if (sameOrigin) {
-      evolved[i] = next;
-      evolved[i + 1] = cur;
-      i += 1;
+      const prevIsCapsule = isProgressCapsuleMessage(prev);
+      const prevIsSystemOrStatus =
+        !prev.authorMemberId || prev.msgType === "status" || prev.msgType === "system";
+      if (!prevIsCapsule && !prevIsSystemOrStatus) break;
+
+      const closeInTime =
+        bot.createdAt >= prev.createdAt &&
+        bot.createdAt - prev.createdAt <= CAUSAL_REORDER_WINDOW_MS;
+      const prevPayload = (prev.payload ?? {}) as Record<string, unknown>;
+      const prevMission = readNonEmptyString(prevPayload, ["missionId"]);
+      const prevTurn = readNonEmptyString(prevPayload, ["botTurnId"]);
+      const prevTrigger = resolveMessageTriggerId(prev);
+      const sameAuthor =
+        Boolean(prev.authorMemberId && bot.authorMemberId && prev.authorMemberId === bot.authorMemberId);
+
+      const sharesClusterKey =
+        Boolean(botMission && prevMission && botMission === prevMission) ||
+        Boolean(botTurn && prevTurn && botTurn === prevTurn) ||
+        Boolean(botTrigger && prevTrigger && botTrigger === prevTrigger);
+
+      if (!sharesClusterKey && !(prevIsCapsule && sameAuthor && closeInTime) && !(prevIsSystemOrStatus && closeInTime)) {
+        break;
+      }
+      if (sharesClusterKey || (prevIsCapsule && sameAuthor && closeInTime)) {
+        foundSameClusterCard = true;
+        insertAt = j;
+      }
+    }
+
+    if (foundSameClusterCard && insertAt < i) {
+      evolved.splice(i, 1);
+      evolved.splice(insertAt, 0, bot);
     }
   }
 

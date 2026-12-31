@@ -237,6 +237,7 @@ export interface PreflightRunInput {
   hasImages?: boolean;
   targetWorkspaceMode?: WorkspaceModeV2 | null;
   effectiveModelId?: string | null;
+  attemptNo?: number;
 }
 
 export type PreflightRunResult =
@@ -362,7 +363,7 @@ export class PreflightChecker {
         roleLabel: ticket.roleLabel,
         taskTitle: ticket.title,
         goalMd: ticket.mandate,
-        attemptNo: 1,
+        attemptNo: input.attemptNo ?? 1,
         currentProviderId: ticket.providerId,
         currentModelId: ticket.modelId,
         currentEffort: ticket.modelEffort ?? null,
@@ -371,6 +372,7 @@ export class PreflightChecker {
         explicitModelId:
           ticket.modelSource === "explicit" ? ticket.modelId : undefined,
         allowDifficultyDowngradeInPool: ticket.modelSource !== "explicit",
+        allowSoftCapabilityFallbackInPool: ticket.modelSource !== "explicit",
         settings,
         providers,
         profilesByProvider: input.profilesByProvider,

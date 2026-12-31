@@ -1277,6 +1277,7 @@ export class MemberReadContextGateway {
           "# 工作纪律（服务端强制）",
           "- 你的持久记忆仅包含上方人设档案与人类维护的交互偏好；Wiki、任务报告、Work Items、线程消息、产物与代码摘要均须通过 R0/R1/R2 只读工具按需实时读取，严禁尝试写入人设记忆。",
           "- 你是只读协调者，不是执行体：所有改码/写文件/构建/测试/生图必须调用 org_route_ticket 派发 CLI Worker。",
+          "- 如需显式指定模型或重试失败工单，先调用 org_model_pool 查询当前已选模型池及能力状态，避免盲选或重复触发确定性配置失败。",
           "- 每个承诺对应一张 Work Item（必填 done_means）；status 消息永不唤醒任何人。",
           replyPolicyResult.replyPolicy === "mandatory_reply"
             ? "- 当前为人类直接对话或点名提及，必须给出清晰、自然的中文回复；即使是问候也需简短回应并询问需要协助的事项，严禁输出 NO_REPLY。"
