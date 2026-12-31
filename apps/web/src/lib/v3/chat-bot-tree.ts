@@ -149,16 +149,42 @@ export function formatRelativeCommTime(
   return `${date.getMonth() + 1}/${date.getDate()}`;
 }
 
+export function stripInternalChatIds(raw: string): string {
+  if (!raw) return "";
+  return raw
+    .replace(/[（(\[]\s*(?:omsg|bturn)-[a-zA-Z0-9_-]+\s*[）)\]]/gi, " ")
+    .replace(/\b(?:omsg|bturn)-[a-zA-Z0-9_-]+\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function looksLikeRawToolOrEnvNoise(text: string): boolean {
+  return (
+    /^(?:Run\s+)?(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]*)\s+)+(?:mcp_|npx|npm|node|vitest|tsc|git|bash|sh)/i.test(
+      text,
+    ) ||
+    /^(?:Run\s+)?(?:mcp_[a-z0-9_.-]+|tool_call\s*:|gs-worker[_\s])/i.test(text)
+  );
+}
+
 export function sanitizeSupervisorPreview(raw?: string | null): string {
   if (!raw) return "总控调度会话";
-  const cleaned = raw
+  const withoutIds = stripInternalChatIds(raw);
+  const cleaned = withoutIds
     .replace(/【[^】]*】(?:\s*\(\d+\))?/g, " ")
     .replace(/(?:^|\s)-\s*item:\d+\b/gi, " ")
     .replace(/\bitem:\d+\b/gi, " ")
+    .replace(/^(?:Run\s+)?(?:mcp_[a-z0-9_.-]+|tool_call:\S+)\s*(?:[^\s\u4e00-\u9fa5]*\s*)*/gi, " ")
     .replace(/[#*`>_~]+/g, " ")
+    .replace(/\(\s*\)/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  if (!cleaned) return "总控调度会话";
+  if (!cleaned) {
+    return looksLikeRawToolOrEnvNoise(withoutIds) ? "正在执行后台任务" : "总控调度会话";
+  }
+  if (looksLikeRawToolOrEnvNoise(cleaned)) {
+    return "正在执行后台任务";
+  }
   return cleaned;
 }
 
@@ -298,9 +324,9 @@ function buildWorkerLiveSummary(
     return phaseMeta.shortLabelZh;
   }
   const toolTitle = live?.currentToolTitle?.trim();
-  if (toolTitle && isRunning) return toolTitle;
+  if (toolTitle && isRunning) return sanitizeSupervisorPreview(toolTitle);
   const snippet = latestSnippet?.trim();
-  if (snippet && isRunning) return snippet;
+  if (snippet && isRunning) return sanitizeSupervisorPreview(snippet);
   if (isPreparingPhase(executionPhase)) {
     return phaseMeta.labelZh;
   }

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type {
   TaskArtifactItem,
   TaskArtifactKind,
@@ -131,6 +132,8 @@ export function TaskArtifactsSection({
   onOpenSummary,
   highlightedKind,
 }: TaskArtifactsSectionProps) {
+  const [failedThumbIds, setFailedThumbIds] = useState<ReadonlySet<string>>(() => new Set());
+
   if (viewModel.allArtifacts.length === 0) {
     return null;
   }
@@ -247,13 +250,24 @@ export function TaskArtifactsSection({
                       onClick={() => onOpenTarget(img.openTarget)}
                       className="gs-ring-hairline group flex flex-col items-stretch overflow-hidden rounded-[8px] border-0 bg-[var(--surface,var(--gs-surface-subtle))] p-0 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                     >
-                      <span className="aspect-[16/10] w-full overflow-hidden bg-[var(--app-shell,var(--gs-bg))]">
-                        <img
-                          src={img.thumbnailUrl!}
-                          alt={img.title}
-                          loading="lazy"
-                          className="h-full w-full object-cover transition-transform duration-150 group-hover:scale-[1.03]"
-                        />
+                      <span className="inline-flex aspect-[16/10] w-full items-center justify-center overflow-hidden bg-[var(--app-shell,var(--gs-bg))]">
+                        {failedThumbIds.has(img.id) || !img.thumbnailUrl ? (
+                          <StudioIcon name="image" size="md" tone="muted" aria-hidden />
+                        ) : (
+                          <img
+                            src={img.thumbnailUrl!}
+                            alt={img.title}
+                            loading="lazy"
+                            className="h-full w-full object-cover transition-transform duration-150 group-hover:scale-[1.03]"
+                            onError={() =>
+                              setFailedThumbIds((prev) => {
+                                const next = new Set(prev);
+                                next.add(img.id);
+                                return next;
+                              })
+                            }
+                          />
+                        )}
                       </span>
                       <span className="px-2.5 py-2">
                         <span className="block truncate text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]">

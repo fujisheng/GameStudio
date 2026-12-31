@@ -26,7 +26,6 @@ import { IconActionButton } from "../../ui/IconActionButton";
 import { useMenuTrigger, type MenuItem } from "../../ui/Menu";
 import { useIsCompactViewport } from "../../ui/Sheet";
 import { AvatarRunningAura } from "./AvatarRunningAura";
-import { SupervisorBriefCard } from "./SupervisorBriefCard";
 import { UnifiedSupervisorChatBody } from "./UnifiedSupervisorChatBody";
 
 export interface SupervisorReportViewProps {
@@ -60,10 +59,10 @@ export function SupervisorReportView({
   scope,
   projectId,
   directorMember,
-  initialDigest,
-  needsYouItems,
+  initialDigest: _initialDigest,
+  needsYouItems: _needsYouItems,
   missions,
-  todaySpendUsd,
+  todaySpendUsd: _todaySpendUsd,
   headerActions,
   mobileStatusSubtitle,
   onOpenReport,
@@ -73,7 +72,7 @@ export function SupervisorReportView({
   onBack,
   backLabel,
   compactMobile = false,
-  hideInlineBrief = false,
+  hideInlineBrief: _hideInlineBrief = false,
   chatSlot,
 }: SupervisorReportViewProps) {
   const studio = useOptionalStudio();
@@ -212,20 +211,6 @@ export function SupervisorReportView({
     testId: "supervisor-chat-mobile-menu",
   });
 
-  const briefMessageNode = hideInlineBrief ? null : (
-    <SupervisorBriefCard
-      key={projectId}
-      projectId={projectId}
-      directorMember={effectiveDirector}
-      initialDigest={initialDigest}
-      needsYouItems={needsYouItems}
-      missions={missions}
-      todaySpendUsd={todaySpendUsd}
-      hideMissionSummary={!chatSlot && useUnifiedSpine && Boolean(effectiveDirector && directorHomeThread)}
-      defaultCollapsed
-    />
-  );
-
   const chatContent = chatSlot ? (
     <div
       data-testid="supervisor-inline-chat-stream"
@@ -233,7 +218,6 @@ export function SupervisorReportView({
     >
       <div className="mx-auto w-full max-w-[760px] space-y-5">
         {chatSlot}
-        {briefMessageNode}
       </div>
     </div>
   ) : useUnifiedSpine && effectiveDirector && directorHomeThread ? (
@@ -243,7 +227,6 @@ export function SupervisorReportView({
       homeThread={directorHomeThread}
       members={scopedData.enabledMembers}
       missions={missions}
-      inlineBriefSlot={briefMessageNode}
       onOpenReport={onOpenReport}
       onOpenPreview={onOpenPreview}
       onOpenAgentSession={onOpenAgentSession}
@@ -254,10 +237,10 @@ export function SupervisorReportView({
     />
   ) : bridgedStudio ? (
     <StudioContext.Provider value={bridgedStudio}>
-      <ProjectDispatcherChatView projectId={projectId} inlineBriefSlot={briefMessageNode} />
+      <ProjectDispatcherChatView projectId={projectId} />
     </StudioContext.Provider>
   ) : (
-    <ProjectDispatcherChatView projectId={projectId} inlineBriefSlot={briefMessageNode} />
+    <ProjectDispatcherChatView projectId={projectId} />
   );
 
   return (

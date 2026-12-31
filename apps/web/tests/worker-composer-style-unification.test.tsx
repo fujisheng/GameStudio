@@ -267,9 +267,8 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
     expect(
       within(shell).queryByTestId("drawer-steer-interrupt-toggle"),
     ).toBeNull();
-    const statusStrip = screen.getByTestId("worker-session-status-strip");
-    expect(statusStrip).toHaveTextContent("opencode2 · Gemini 4 Neon");
-    expect(statusStrip).toHaveTextContent("已用 12s");
+    // Item 128 Track 2: 常规运行态隐藏顶部冗长状态横条
+    expect(screen.queryByTestId("worker-session-status-strip")).toBeNull();
 
     const sendBtn = within(shell).getByTestId("drawer-steer-send");
     expect(sendBtn.className).toContain("gs-unified-send-btn");

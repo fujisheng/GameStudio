@@ -84,7 +84,7 @@ export function UnifiedMessageStream({
         onScroll={onScroll}
         onClick={onClickBackground}
         className={`gs-scroll-feather min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane bg-[var(--page-canvas,var(--gs-bg))] ${scrollClassName} ${
-          isCanvas ? "px-3 pt-4 pb-6 sm:px-6 sm:py-5" : "px-3 py-3"
+          isCanvas ? "px-3 pt-5 pb-6 sm:px-6 sm:pt-6 sm:pb-6" : "px-3 py-3"
         }`.trim()}
       >
         <div

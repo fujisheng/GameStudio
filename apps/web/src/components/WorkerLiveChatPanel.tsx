@@ -9,7 +9,6 @@ import {
 } from "react";
 import {
   deriveExecutionPhaseFromLegacy,
-  isPreparingPhase,
   parseFidelityMandate,
   type CapabilityRunResult,
   type ExecutionTelemetry,
@@ -647,7 +646,7 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
     finishedAt = null,
     onRecovered,
     runtimeMetaLabel = null,
-    elapsedLabel = null,
+    elapsedLabel: _elapsedLabel = null,
     selectedRoundLabel = null,
     onClearRoundFilter,
     jobErrorBanner = null,
@@ -1141,112 +1140,55 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
       liveActivity,
       errorCategory,
     });
-    const showTelemetryStrip =
-      Boolean(ticketId) ||
-      Boolean(effectiveTelemetry) ||
-      isPreparingPhase(derivedPhase) ||
+    const effectiveErrorCategory = effectiveTelemetry?.errorCategory ?? errorCategory ?? null;
+    const hasRecoveryIssue =
       derivedPhase === "waiting_auth_recovery" ||
-      derivedPhase === "waiting_auto_retry";
+      derivedPhase === "waiting_auto_retry" ||
+      derivedPhase === "failed" ||
+      effectiveErrorCategory === "workspace_create_failed" ||
+      effectiveErrorCategory === "auth_failed" ||
+      effectiveErrorCategory === "credential_expired" ||
+      effectiveErrorCategory === "model_capability_mismatch" ||
+      effectiveErrorCategory === "disk_space_low" ||
+      Boolean(jobErrorBanner);
 
-    const extraParts: ReactNode[] = [];
-    if (metrics.totalToolCalls > 0 || metrics.totalThoughts > 0) {
-      extraParts.push(
-        <span key="tools" className="shrink-0 whitespace-nowrap">
-          {metrics.totalToolCalls > 0
-            ? `${metrics.totalToolCalls} 步工具`
-            : `${metrics.totalThoughts} 段思考`}
-        </span>,
-      );
-    }
-    if (metrics.planProgress) {
-      extraParts.push(
-        <span key="plan" className="shrink-0 whitespace-nowrap">
-          进度 {metrics.planProgress.done}/{metrics.planProgress.total}
-        </span>,
-      );
-    }
-    if (metrics.failedToolCalls > 0) {
-      extraParts.push(
-        <span key="failed" className="gs-text-muted shrink-0 whitespace-nowrap">
-          {metrics.failedToolCalls} 项失败
-        </span>,
-      );
+    if (!hasRecoveryIssue) {
+      return null;
     }
 
-    if (showTelemetryStrip) {
-      return (
-        <div
-          data-testid="worker-session-status-strip"
-          className={`shrink-0 gs-hairline-b bg-[var(--page-canvas,var(--gs-bg))] ${
-            isCanvas ? "px-3 sm:px-6 py-1.5" : "px-3 py-1.5"
-          }`}
-        >
-          <div className={isCanvas ? "mx-auto w-full max-w-[760px]" : "w-full"}>
-            <ExecutionTelemetryStrip
-              variant="full"
-              projectId={projectId}
-              ticketId={ticketId}
-              telemetry={effectiveTelemetry}
-              ticketStatus={ticketStatus}
-              jobStatus={jobStatus}
-              recoveryState={recoveryState}
-              retainedReason={retainedReason}
-              lastError={lastError ?? jobErrorBanner}
-              errorCategory={errorCategory}
-              liveActivity={liveActivity}
-              executorLabel={runtimeMetaLabel ? runtimeMetaLabel.split(" · ")[0] : null}
-              modelLabel={runtimeMetaLabel?.includes(" · ") ? runtimeMetaLabel.split(" · ").slice(1).join(" · ") : null}
-              workspaceMode={workspaceMode}
-              startedAt={startedAt}
-              updatedAt={updatedAt}
-              finishedAt={finishedAt}
-              extraMeta={extraParts.length > 0 ? extraParts : undefined}
-              onRecovered={onRecovered}
-            />
-          </div>
-        </div>
-      );
-    }
-
-    const parts: ReactNode[] = [];
-    if (runtimeMetaLabel) {
-      parts.push(
-        <span
-          key="runtime"
-          title={runtimeMetaLabel}
-          className="truncate font-mono max-w-[200px]"
-        >
-          {runtimeMetaLabel}
-        </span>,
-      );
-    }
-    if (elapsedLabel) {
-      parts.push(
-        <span key="elapsed" className="hidden sm:inline shrink-0 whitespace-nowrap">
-          已用 {elapsedLabel}
-        </span>,
-      );
-    }
-    parts.push(...extraParts);
-    if (parts.length === 0) return null;
     return (
       <div
         data-testid="worker-session-status-strip"
         className={`shrink-0 gs-hairline-b bg-[var(--page-canvas,var(--gs-bg))] ${
-          isCanvas ? "px-3 sm:px-6 py-1" : "px-3 py-1"
+          isCanvas ? "px-3 sm:px-6 py-1.5" : "px-3 py-1.5"
         }`}
       >
-        <div
-          className={`${
-            isCanvas ? "mx-auto w-full max-w-[760px]" : "w-full"
-          } flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-[11px] leading-[15px] text-[var(--muted-foreground)] tabular-nums`}
-        >
-          {parts}
+        <div className={isCanvas ? "mx-auto w-full max-w-[760px]" : "w-full"}>
+          <ExecutionTelemetryStrip
+            variant="full"
+            recoveryOnly
+            projectId={projectId}
+            ticketId={ticketId}
+            telemetry={effectiveTelemetry}
+            ticketStatus={ticketStatus}
+            jobStatus={jobStatus}
+            recoveryState={recoveryState}
+            retainedReason={retainedReason}
+            lastError={lastError ?? jobErrorBanner}
+            errorCategory={errorCategory}
+            liveActivity={liveActivity}
+            executorLabel={runtimeMetaLabel ? runtimeMetaLabel.split(" · ")[0] : null}
+            modelLabel={runtimeMetaLabel?.includes(" · ") ? runtimeMetaLabel.split(" · ").slice(1).join(" · ") : null}
+            workspaceMode={workspaceMode}
+            startedAt={startedAt}
+            updatedAt={updatedAt}
+            finishedAt={finishedAt}
+            onRecovered={onRecovered}
+          />
         </div>
       </div>
     );
   }, [
-    elapsedLabel,
     errorCategory,
     finishedAt,
     isCanvas,
@@ -1254,10 +1196,6 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
     jobStatus,
     lastError,
     liveActivity,
-    metrics.failedToolCalls,
-    metrics.planProgress,
-    metrics.totalThoughts,
-    metrics.totalToolCalls,
     onRecovered,
     projectId,
     recoveryState,
@@ -2148,7 +2086,7 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
                     }
                     const isRedundantInitialSessionStart =
                       entry.subject === "session_started" &&
-                      Boolean(topStatusStripNode) &&
+                      Boolean(topStatusStripNode || runtimeMetaLabel || ticketId) &&
                       /^\s*Worker\s+#1\b/.test(entry.body) &&
                       /已启动会话\s*$/.test(entry.body) &&
                       !/(热恢复|回退|loadSession|降级|切换)/.test(entry.body);

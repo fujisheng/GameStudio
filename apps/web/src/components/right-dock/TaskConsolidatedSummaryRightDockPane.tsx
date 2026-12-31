@@ -22,7 +22,7 @@ import { TaskConsolidatedSummaryCard } from "../v3/board/TaskConsolidatedSummary
 import { useRegisterRightDockShell } from "./RightDockShellBridge";
 
 /**
- * 辅助面板中的纯引用式汇总验收报告视图：
+ * 辅助面板中的汇总验收报告视图：
  * 仅展示总体结论、真实门禁灯与可链式钻取的引用卡片（C5）。
  */
 export function TaskConsolidatedSummaryRightDockPane({
@@ -260,7 +260,7 @@ export function TaskConsolidatedSummaryRightDockPane({
           <EmptyState
             icon="clipboard-check"
             title="暂无可汇总的验收引用"
-            description="当任务关联策划案、技术方案、美术产出、多子任务或 QA 报告后，此处会自动聚合纯引用验收总览。"
+            description="当任务关联策划案、技术方案、美术产出、多子任务或 QA 报告后，此处会自动聚合任务验收总览。"
           />
         )}
       </div>

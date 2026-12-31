@@ -195,33 +195,125 @@ function unwrapJsonContent(value: unknown): string | null {
   return null;
 }
 
+export function stripLeadingNoiseEnvVars(raw: string): string {
+  let text = raw.trim();
+  if (!text) return text;
+  // Strip optional leading "Run " display prefix
+  text = text.replace(/^Run\s+/i, "").trim();
+  // Unwrap simple shell wrappers like `bash -lc '...'` or `sh -c "..."`
+  const shellWrapMatch = /^(?:\/bin\/)?(?:ba|z)?sh\s+-[a-z]*c\s+([\s\S]+)$/i.exec(text);
+  if (shellWrapMatch?.[1]) {
+    let inner = shellWrapMatch[1].trim();
+    if (
+      (inner.startsWith("'") && inner.endsWith("'")) ||
+      (inner.startsWith('"') && inner.endsWith('"'))
+    ) {
+      inner = inner.slice(1, -1).trim();
+    }
+    text = inner;
+  }
+  // Iteratively strip leading `env` and KEY=VALUE (including empty KEY=) assignments
+  for (let i = 0; i < 16; i += 1) {
+    const next = text
+      .replace(/^env\s+/i, "")
+      .replace(/^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]*)\s+/, "")
+      .trim();
+    if (next === text) break;
+    text = next;
+  }
+  return text;
+}
+
+const TOOL_CATEGORY_LABELS: Record<ToolCallCategory, string> = {
+  read: "读取",
+  edit: "编辑",
+  execute: "执行",
+  search: "检索",
+  collab: "协作",
+  other: "操作",
+};
+
+const TOOL_CATEGORY_ORDER: readonly ToolCallCategory[] = [
+  "read",
+  "edit",
+  "execute",
+  "search",
+  "collab",
+  "other",
+];
+
+function inferGsWorkerToolCategory(
+  lowerTitle: string,
+): { category: ToolCallCategory; icon: StudioIconName; verb: string } | null {
+  const match = /(?:mcp_)?gs-worker[_\s.:/-]+([a-z0-9_]+)/i.exec(lowerTitle);
+  const subName = match?.[1] ?? "";
+  if (subName) {
+    if (/^workspace_(?:read|list)(?:_|$)/.test(subName)) {
+      return { category: "read", icon: "file-text", verb: "读取" };
+    }
+    if (/^workspace_search(?:_|$)/.test(subName)) {
+      return { category: "search", icon: "search", verb: "检索" };
+    }
+    if (/^workspace_(?:edit|write|patch|delete|create)(?:_|$)/.test(subName)) {
+      return { category: "edit", icon: "edit", verb: "编辑" };
+    }
+    if (/^workspace_(?:expand|git|run|exec|shell|command|test|build)(?:_|$)/.test(subName)) {
+      return { category: "execute", icon: "terminal", verb: "执行" };
+    }
+    if (subName === "worker_report") {
+      return { category: "collab", icon: "users", verb: "汇报" };
+    }
+    if (subName === "worker_request_merge") {
+      return { category: "collab", icon: "users", verb: "合入" };
+    }
+    if (
+      subName === "worker_consult" ||
+      subName === "worker_delegate" ||
+      subName === "worker_handback" ||
+      subName === "worker_check_inputs" ||
+      subName === "worker_read_context"
+    ) {
+      return { category: "collab", icon: "users", verb: "协作" };
+    }
+    // Unknown gs-worker tool falls through to generic action matching
+  }
+
+  if (lowerTitle.includes("worker_report")) {
+    return { category: "collab", icon: "users", verb: "汇报" };
+  }
+  if (lowerTitle.includes("worker_request_merge")) {
+    return { category: "collab", icon: "users", verb: "合入" };
+  }
+  if (
+    lowerTitle.includes("worker_check_inputs") ||
+    lowerTitle.includes("worker_consult") ||
+    lowerTitle.includes("worker_delegate") ||
+    lowerTitle.includes("worker_handback") ||
+    lowerTitle.includes("worker_read_context")
+  ) {
+    return { category: "collab", icon: "users", verb: "协作" };
+  }
+  return null;
+}
+
 function inferToolCategory(
   rawTitle: string,
   rawKind: string,
 ): { category: ToolCallCategory; icon: StudioIconName; verb: string } {
-  const titleLower = rawTitle.toLowerCase();
-  const kindLower = rawKind.toLowerCase();
+  const titleLower = rawTitle.toLowerCase().trim();
+  const strippedLower = stripLeadingNoiseEnvVars(rawTitle).toLowerCase();
+  const kindLower = rawKind.toLowerCase().trim();
 
-  if (
-    titleLower.includes("mcp_gs-worker") ||
-    titleLower.includes("worker_report") ||
-    titleLower.includes("worker_request_merge") ||
-    titleLower.includes("worker_check_inputs") ||
-    titleLower.includes("worker_consult") ||
-    titleLower.includes("worker_delegate") ||
-    titleLower.includes("worker_handback")
-  ) {
-    const verb = titleLower.includes("report")
-      ? "汇报"
-      : titleLower.includes("merge")
-        ? "合入"
-        : "协作";
-    return { category: "collab", icon: "users", verb };
+  const gsWorkerMatch = inferGsWorkerToolCategory(titleLower);
+  if (gsWorkerMatch) {
+    return gsWorkerMatch;
   }
 
+  // Match explicit file-read/list/outline tools BEFORE shell command checks
+  // so `read_file vitest.config.ts` stays `read`.
   if (
     kindLower === "read" ||
-    /\b(read_file|view_file|read|view|list_dir|outline|quick_outline|read_slices)\b/.test(
+    /^(?:read_file|view_file|view_code_item|view_file_outline|list_dir|quick_outline|read_slices|cat|head|tail)\b/.test(
       titleLower,
     )
   ) {
@@ -231,7 +323,7 @@ function inferToolCategory(
   if (
     kindLower === "edit" ||
     kindLower === "write" ||
-    /\b(edit_file|write_file|apply_edits|replace_file_content|edit|write|patch|create|delete)\b/.test(
+    /^(?:edit_file|write_file|apply_edits|replace_file_content|multi_replace_file_content|patch_file|create_file|delete_file)\b/.test(
       titleLower,
     )
   ) {
@@ -240,14 +332,49 @@ function inferToolCategory(
 
   if (
     kindLower === "search" ||
-    /\b(batch_search|grep|glob|find|search|find_by_name)\b/.test(titleLower)
+    /^(?:batch_search|grep_search|grep|glob|find_by_name|search_code|search)\b/.test(
+      titleLower,
+    )
   ) {
     return { category: "search", icon: "search", verb: "检索" };
   }
 
+  // Match shell / test / build / git commands BEFORE loose `\bread\b` / `\bsearch\b` patterns
+  // so `npx vitest run read-helper.test.ts` stays `execute`.
   if (
     kindLower === "execute" ||
     kindLower === "bash" ||
+    /^(?:run_command|run_checks|bash|sh|zsh|terminal|command|exec|vitest|npm|npx|pnpm|yarn|pytest|jest|tsc|node|python3?|cargo|go|git|curl|make|ls|mkdir|cp|mv|rm)\b/.test(
+      strippedLower,
+    ) ||
+    /\b(?:vitest|npm\s+(?:test|run)|npx\s+vitest|pytest|jest|\btsc\b)\b/.test(
+      strippedLower,
+    )
+  ) {
+    return { category: "execute", icon: "terminal", verb: "执行" };
+  }
+
+  if (
+    /\b(read_file|view_file|read|view|list_dir|outline|quick_outline|read_slices)\b/.test(
+      titleLower,
+    )
+  ) {
+    return { category: "read", icon: "file-text", verb: "读取" };
+  }
+
+  if (
+    /\b(edit_file|write_file|apply_edits|replace_file_content|edit|write|patch|create|delete)\b/.test(
+      titleLower,
+    )
+  ) {
+    return { category: "edit", icon: "edit", verb: "编辑" };
+  }
+
+  if (/\b(batch_search|grep|glob|find|search|find_by_name)\b/.test(titleLower)) {
+    return { category: "search", icon: "search", verb: "检索" };
+  }
+
+  if (
     /\b(run_command|run_checks|bash|shell|terminal|command|exec|test|vitest|npm)\b/.test(
       titleLower,
     )
@@ -271,13 +398,13 @@ function cleanToolTitleTarget(
   explicitSummary?: string | null,
 ): string {
   if (explicitSummary?.trim()) {
-    return stripWorktreePrefix(explicitSummary);
+    return stripLeadingNoiseEnvVars(stripWorktreePrefix(explicitSummary));
   }
   const strippedLegacy = rawTitle
     .replace(/^\[(?:tool_call|tool_call_update):[^\]]+\]\s*/i, "")
     .trim();
   const normalized = stripWorktreePrefix(strippedLegacy || rawTitle);
-  return stripLeadingToolVerbPrefix(normalized);
+  return stripLeadingNoiseEnvVars(stripLeadingToolVerbPrefix(normalized));
 }
 
 export function describeToolCall(
@@ -344,11 +471,11 @@ export function formatLiveActivityHeadline(
       if (!rawTool || rawTool === "tool") return "正在调用工具";
       const clean = stripWorktreePrefix(rawTool);
       const { verb } = inferToolCategory(clean, "");
-      const target = stripLeadingToolVerbPrefix(clean);
+      const target = stripLeadingNoiseEnvVars(stripLeadingToolVerbPrefix(clean));
       if (target !== clean) {
         return `正在${verb} ${target}`;
       }
-      return clean.includes(":") ? clean : `正在${verb} ${clean}`;
+      return clean.includes(":") ? clean : `正在${verb} ${target}`;
     }
     case "thinking":
       return "模型思考中";
@@ -364,6 +491,7 @@ export function formatLiveActivityHeadline(
 
 export function summarizeToolCategoryCounts(
   entries: readonly WorkerStreamEntry[],
+  options?: WorkerStreamPresentationOptions,
 ): Array<{ category: ToolCallCategory; label: string; count: number }> {
   const counts: Record<ToolCallCategory, number> = {
     read: 0,
@@ -374,20 +502,12 @@ export function summarizeToolCategoryCounts(
     other: 0,
   };
   for (const entry of entries) {
-    const desc = describeToolCall(entry);
+    const desc = describeToolCall(entry, options);
     counts[desc.category] += 1;
   }
-  const labels: Record<ToolCallCategory, string> = {
-    read: "读取",
-    edit: "编辑",
-    execute: "执行",
-    search: "检索",
-    collab: "协作",
-    other: "操作",
-  };
-  return (Object.keys(counts) as ToolCallCategory[])
+  return TOOL_CATEGORY_ORDER
     .filter((cat) => counts[cat] > 0)
-    .map((cat) => ({ category: cat, label: labels[cat], count: counts[cat] }));
+    .map((cat) => ({ category: cat, label: TOOL_CATEGORY_LABELS[cat], count: counts[cat] }));
 }
 
 function buildProcessRunBlock(
@@ -465,9 +585,9 @@ function buildProcessRunBlock(
     presentation = "grouped";
   }
 
-  const detailParts = summarizeToolCategoryCounts(toolEntries).map(
-    (item) => `${item.label} ${item.count}`,
-  );
+  const detailParts = TOOL_CATEGORY_ORDER
+    .filter((cat) => (categoryCounts[cat] ?? 0) > 0)
+    .map((cat) => `${TOOL_CATEGORY_LABELS[cat]} ${categoryCounts[cat]}`);
   if (thinkingCount > 0) {
     detailParts.push(`思考 ${thinkingCount}`);
   }
@@ -492,7 +612,7 @@ function buildProcessRunBlock(
     headline =
       thinkingCount === 1 ? "思考过程" : `思考过程（${thinkingCount} 段）`;
   } else if (isLive) {
-    headline = `已执行 ${priorEntries.length} 步过程`;
+    headline = `已执行 ${streak.length} 步过程`;
   } else if (failedEntries.length > 0) {
     headline = `过程 ${streak.length} 步`;
   } else {

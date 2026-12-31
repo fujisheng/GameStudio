@@ -756,6 +756,10 @@ describe("@gamestudio/web PWA & Workbench — Board, Recovery & Shell (15-19)", 
     // 4. Quick Triage (Turn-Based Inbox) shows self-evolution proposal & approves it
     await openViaCommandPalette(user, "triage");
     await screen.findByTestId("turn-based-inbox-view");
+    const backBtn = await screen.findByRole("button", { name: "返回收件箱列表" }).catch(() => null);
+    if (backBtn) {
+      await user.click(backBtn);
+    }
     const evoItem = await screen.findByTestId("inbox-item-evolution:evo-prop-1");
     expect(within(evoItem).getByText("固化 0-Token 校验脚本")).toBeInTheDocument();
     await user.click(within(evoItem).getByTestId("inbox-action-primary-evolution:evo-prop-1"));

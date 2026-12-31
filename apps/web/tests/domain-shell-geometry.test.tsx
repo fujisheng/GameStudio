@@ -1368,13 +1368,27 @@ describe("[trial-polish-r5-shell]", () => {
       expect(rightSlot!.querySelectorAll("button")).toHaveLength(1);
       expect(within(header).getByTestId("header-tool-dock-toggle")).toBeInTheDocument();
 
-      // Expanding SupervisorBriefCard and clicking a work item link still opens RightDock
-      fireEvent.click(screen.getByTestId("supervisor-brief-toggle"));
-      fireEvent.click(screen.getByRole("button", { name: /WI-1 物理校准/ }));
+      // Item 128 Track 2: SupervisorReportView no longer injects bottom SupervisorBriefCard
+      expect(screen.queryByTestId("supervisor-brief-card")).toBeNull();
+
+      // Standalone SupervisorBriefCard opening a work item link still opens RightDock
+      const briefStandalone = render(
+        <RightDockActionsContext.Provider value={dockActions as never}>
+          <SupervisorBriefCard
+            projectId={PROJECT_A.id}
+            directorMember={DIRECTOR}
+            initialDigest={SAMPLE_DIGEST}
+            defaultCollapsed
+          />
+        </RightDockActionsContext.Provider>,
+      );
+      fireEvent.click(within(briefStandalone.container).getByTestId("supervisor-brief-toggle"));
+      fireEvent.click(within(briefStandalone.container).getByRole("button", { name: /WI-1 物理校准/ }));
       expect(openRightDockPane).toHaveBeenCalledWith({
         kind: "work_item",
         payload: { projectId: PROJECT_A.id, itemId: "wi-done-1" },
       });
+      briefStandalone.unmount();
 
       // When col4Open=true, top-right hides the duplicate toggle completely
       rerender(

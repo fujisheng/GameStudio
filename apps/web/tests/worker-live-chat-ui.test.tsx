@@ -760,8 +760,8 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     expect(within(canvasView).queryByTestId("drawer-steer-interrupt-toggle")).toBeNull();
     expect(within(canvasView).queryByRole("button", { name: "刷新" })).toBeNull();
 
-    const statusStrip = within(canvasView).getByTestId("worker-session-status-strip");
-    expect(statusStrip).toHaveTextContent("opencode2");
+    // Item 128 Track 2: 常规运行态隐藏顶部状态横条
+    expect(within(canvasView).queryByTestId("worker-session-status-strip")).toBeNull();
 
     await user.type(
       within(canvasView).getByTestId("drawer-steer-input"),

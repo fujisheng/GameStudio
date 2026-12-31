@@ -9,6 +9,7 @@ import { commSelectionStorageKey, readCommPrefs, readCommSelection } from "../sr
 import { ChatCol2Panel } from "../src/components/v3/shell/col2/ChatCol2Panel";
 import * as threadsApi from "../src/lib/api-v3/threads";
 import { type MemberProfilePanePayload, RightDockActionsContext, type RightDockPaneRenderContext } from "../src/lib/right-dock";
+import { SupervisorBriefCard } from "../src/components/v3/comm/SupervisorBriefCard";
 import { SupervisorReportView } from "../src/components/v3/comm/SupervisorReportView";
 import { MemberProfileRightDockPane } from "../src/components/right-dock/MemberProfileRightDockPane";
 import type { NeedsYouItem } from "../src/lib/v3/needs-you";
@@ -569,7 +570,19 @@ describe("[ui-v3-supervisor-report]", () => {
       expect(leafTexts).not.toContain("143/144");
       expect(document.body.textContent).not.toContain("团队与机器人");
 
-      // Collapsed by default to a 1-line progress bar; expand to verify deterministic digest KPIs
+      expect(screen.queryByTestId("supervisor-brief-card")).toBeNull();
+
+      // Standalone SupervisorBriefCard still keeps deterministic digest KPIs & inline decisions
+      render(
+        <SupervisorBriefCard
+          projectId="p-star"
+          directorMember={DIRECTOR}
+          initialDigest={DIGEST}
+          needsYouItems={items}
+          todaySpendUsd={null}
+          defaultCollapsed
+        />,
+      );
       const toggle = screen.getByTestId("supervisor-brief-toggle");
       expect(toggle).toHaveAttribute("aria-expanded", "false");
       fireEvent.click(toggle);

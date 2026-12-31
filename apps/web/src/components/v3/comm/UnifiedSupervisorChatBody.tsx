@@ -5,7 +5,13 @@ import {
   type ProjectOrgMember,
   type SupervisorMission,
 } from "@gamestudio/protocol";
-import { api, dispatchAttachmentUrl } from "../../../lib/api";
+import {
+  api,
+  dispatchAttachmentUrl,
+  formatFriendlyApiError,
+  isUnauthorizedApiError,
+  trySilentLocalDesktopReauth,
+} from "../../../lib/api";
 import {
   formatCommTime,
   notifyCommThreadsChanged,
@@ -37,8 +43,10 @@ import {
 import {
   evolveOrgThreadMessages,
   formatReplyPreviewSnippet,
+  isActiveProgressCapsuleMessage,
   resolveInterleavedReplyAnchor,
 } from "../../../lib/v3/chat-message-evolution";
+import { stripInternalChatIds } from "../../../lib/v3/chat-bot-tree";
 import { toCommScope } from "../../../lib/v3/use-scoped-comm-data";
 import { MarkdownContent } from "../../MarkdownContent";
 import {
@@ -70,7 +78,7 @@ import {
   shouldSuppressMessageBodyForCard,
 } from "./OrgMessageCard";
 import { useBotLiveTurnStream, useMarkOrgThreadRead } from "./use-bot-live-turn-stream";
-import { SupervisorMissionStrip } from "./SupervisorMissionStrip";
+import { ActiveTasksStatusCard } from "./ActiveTasksStatusCard";
 
 export interface UnifiedSupervisorChatBodyProps {
   projectId: string;
@@ -98,7 +106,7 @@ export function UnifiedSupervisorChatBody({
   homeThread,
   members,
   missions,
-  inlineBriefSlot,
+  inlineBriefSlot: _inlineBriefSlot,
   onOpenReport,
   onOpenPreview,
   onOpenAgentSession,
@@ -188,7 +196,7 @@ export function UnifiedSupervisorChatBody({
       setLoadedSessionKey(reqSessionKey);
     } catch (err) {
       if (reqSeqRef.current !== seq) return;
-      setError(err instanceof Error ? err.message : "加载主管对话失败");
+      setError(formatFriendlyApiError(err, "加载主管对话失败"));
       setLoadedSessionKey(reqSessionKey);
     } finally {
       if (reqSeqRef.current === seq) {
@@ -249,6 +257,19 @@ export function UnifiedSupervisorChatBody({
       ? evolved.filter((m) => m.bodyMd.toLowerCase().includes(needle))
       : evolved;
   }, [messages, searchQuery]);
+
+  const { streamMessages, activeProgressCapsules } = useMemo(() => {
+    const active: OrgMessage[] = [];
+    const stream: OrgMessage[] = [];
+    for (const msg of visibleMessages) {
+      if (isActiveProgressCapsuleMessage(msg)) {
+        active.push(msg);
+      } else {
+        stream.push(msg);
+      }
+    }
+    return { streamMessages: stream, activeProgressCapsules: active };
+  }, [visibleMessages]);
 
   const messagesById = useMemo(() => {
     const map = new Map<string, OrgMessage>();
@@ -367,8 +388,8 @@ export function UnifiedSupervisorChatBody({
     innerRef,
     sessionKey,
     dataReady: !loading && loadedSessionKey === sessionKey,
-    contentVersion: `${visibleMessages.length}:${lastVisibleMsg?.id ?? ""}:${lastVisibleMsg?.bodyMd.length ?? 0}:${inlineBriefSlot ? 1 : 0}:${liveTurn.streamVersion}`,
-    tailKey: `${visibleMessages.length}:${lastVisibleMsg?.id ?? ""}:${liveTurn.isActive ? 1 : 0}`,
+    contentVersion: `${streamMessages.length}:${activeProgressCapsules.length}:${lastVisibleMsg?.id ?? ""}:${lastVisibleMsg?.bodyMd.length ?? 0}:${liveTurn.streamVersion}`,
+    tailKey: `${streamMessages.length}:${activeProgressCapsules.length}:${lastVisibleMsg?.id ?? ""}:${liveTurn.isActive ? 1 : 0}`,
   });
 
   const handleSelectOutlineTurn = useCallback((turnId: string) => {
@@ -432,7 +453,7 @@ export function UnifiedSupervisorChatBody({
       if (reqSeqRef.current !== sendSeq) return;
       await loadMessages();
     } catch (err) {
-      setSendError(err instanceof Error ? err.message : "发送失败，草稿已保留");
+      setSendError(formatFriendlyApiError(err, "发送失败，草稿已保留"));
     } finally {
       setSending(false);
     }
@@ -444,13 +465,6 @@ export function UnifiedSupervisorChatBody({
       data-home-thread-id={homeThread.id}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-bg))]"
     >
-      <SupervisorMissionStrip
-        missions={effectiveMissions}
-        threadId={homeThread.id}
-        testId="supervisor-mission-strip"
-        onJumpToMessage={handleSelectOutlineTurn}
-      />
-
       <UnifiedMessageStream
         variant="canvas"
         scrollRef={scrollRef}
@@ -481,10 +495,17 @@ export function UnifiedSupervisorChatBody({
           <ErrorState
             size="sm"
             title="主管对话加载失败"
-            message={error}
-            onRetry={() => void loadMessages()}
+            message={formatFriendlyApiError(error)}
+            retryLabel={isUnauthorizedApiError(error) ? "重新连接" : "重试"}
+            onRetry={() => {
+              if (isUnauthorizedApiError(error)) {
+                void trySilentLocalDesktopReauth().finally(() => void loadMessages());
+              } else {
+                void loadMessages();
+              }
+            }}
           />
-        ) : visibleMessages.length === 0 ? (
+        ) : streamMessages.length === 0 && activeProgressCapsules.length === 0 ? (
           <EmptyState
             size="sm"
             icon="sparkles"
@@ -492,7 +513,7 @@ export function UnifiedSupervisorChatBody({
             description="支持统一根任务推进、方案探索、团队分工与实时进度卡片。"
           />
         ) : (
-          visibleMessages.map((msg, msgIdx) => {
+          streamMessages.map((msg, msgIdx) => {
             const isSelf = isSelfOrgMessage(msg, {
               currentMemberId,
               currentUserId,
@@ -605,7 +626,7 @@ export function UnifiedSupervisorChatBody({
                     {msg.bodyMd.trim() && !shouldSuppressMessageBodyForCard(msg) ? (
                       <div className="mt-1 min-w-0 break-words text-[13px] leading-[19px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                         <MarkdownContent
-                          content={msg.bodyMd}
+                          content={stripInternalChatIds(msg.bodyMd)}
                           context={{ surface: "chat", projectId }}
                         />
                       </div>
@@ -632,7 +653,7 @@ export function UnifiedSupervisorChatBody({
             const replyAnchor = resolveInterleavedReplyAnchor(
               msg,
               msgIdx,
-              visibleMessages,
+              streamMessages,
               messagesById,
             );
 
@@ -717,6 +738,13 @@ export function UnifiedSupervisorChatBody({
           })
         )}
 
+        <ActiveTasksStatusCard
+          projectId={projectId}
+          activeCapsuleMessages={activeProgressCapsules}
+          missions={effectiveMissions}
+          onOpenAgentSession={onOpenAgentSession}
+        />
+
         {liveTurn.isActive ? (
           <BotLiveTurnRow
             projectId={projectId}
@@ -736,8 +764,6 @@ export function UnifiedSupervisorChatBody({
             onOpenModelSettings={() => studio?.openSettings("models")}
           />
         ) : null}
-
-        {inlineBriefSlot}
       </UnifiedMessageStream>
 
       <UnifiedChatComposer
@@ -788,13 +814,54 @@ export function UnifiedSupervisorChatBody({
                 messages={messages}
                 onJumpToMessage={handleSelectOutlineTurn}
               />
+              {error && messages.length > 0 ? (
+                <div
+                  role="alert"
+                  className="gs-callout gs-callout-danger mb-1.5 flex items-center justify-between gap-2 rounded-[8px] px-3 py-1.5 text-[12px]"
+                >
+                  <span className="min-w-0 truncate">{formatFriendlyApiError(error)}</span>
+                  <button
+                    type="button"
+                    data-testid={
+                      isUnauthorizedApiError(error)
+                        ? "chat-reconnect-auth-btn"
+                        : "supervisor-chat-retry-btn"
+                    }
+                    onClick={() => {
+                      if (isUnauthorizedApiError(error)) {
+                        void trySilentLocalDesktopReauth().finally(() => void loadMessages());
+                      } else {
+                        void loadMessages();
+                      }
+                    }}
+                    className="gs-btn-ghost shrink-0 rounded-[6px] px-2 py-0.5 text-[11px] font-medium"
+                  >
+                    {isUnauthorizedApiError(error) ? "重新连接" : "重试"}
+                  </button>
+                </div>
+              ) : null}
               {sendError ? (
                 <div
                   role="alert"
                   data-testid="dispatch-chat-send-error"
-                  className="gs-callout gs-callout-danger mb-1.5 rounded-[8px] px-3 py-1.5 text-[12px]"
+                  className="gs-callout gs-callout-danger mb-1.5 flex items-center justify-between gap-2 rounded-[8px] px-3 py-1.5 text-[12px]"
                 >
-                  {sendError}
+                  <span className="min-w-0 truncate">{formatFriendlyApiError(sendError)}</span>
+                  {isUnauthorizedApiError(sendError) ? (
+                    <button
+                      type="button"
+                      data-testid="chat-reconnect-auth-btn"
+                      onClick={() => {
+                        void trySilentLocalDesktopReauth().finally(() => {
+                          setSendError(null);
+                          void loadMessages();
+                        });
+                      }}
+                      className="gs-btn-ghost shrink-0 rounded-[6px] px-2 py-0.5 text-[11px] font-medium"
+                    >
+                      重新连接
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </>

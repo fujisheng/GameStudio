@@ -748,6 +748,28 @@ export function TurnBasedInboxView({
     setSelectedInboxItemId(null);
   }, [selectedItem, selectedItemId]);
 
+  const firstVisibleId = showReadHistory
+    ? (readHistoryItems[0]?.id ?? null)
+    : (orderedActiveIds[0] ?? null);
+
+  // Desktop 3+1 Master-Detail opens directly into the topmost visible inbox item
+  // instead of an empty canvas; standalone list-only mode keeps all rows visible.
+  const desktopCol2Mounted = inboxStore.col2MountCount > 0;
+  const userDismissedSelectionRef = useRef(false);
+  useEffect(() => {
+    userDismissedSelectionRef.current = false;
+  }, [categoryFilter, effectiveScope, currentProjectId]);
+  useEffect(() => {
+    if (mobileMode || !desktopCol2Mounted) return;
+    if (selectedItemId) {
+      userDismissedSelectionRef.current = false;
+      return;
+    }
+    if (userDismissedSelectionRef.current) return;
+    if (!firstVisibleId) return;
+    setSelectedInboxItemId(firstVisibleId);
+  }, [desktopCol2Mounted, firstVisibleId, mobileMode, selectedItemId]);
+
   useMobileTabScrollRestore("inbox", mobileScrollRef, mobileMode && !selectedItem);
 
   // Sync mobile full-screen inbox detail state bidirectionally with Phase A push stack
@@ -1139,7 +1161,10 @@ export function TurnBasedInboxView({
 
     const detailBackHandler = mobileMode
       ? handleCloseMobileDetail
-      : () => setSelectedInboxItemId(null);
+      : () => {
+          userDismissedSelectionRef.current = true;
+          setSelectedInboxItemId(null);
+        };
 
     const detailNode = (
       <Suspense

@@ -28,8 +28,10 @@ html[data-keyboard-open="true"] .gs-v3-mobile-tabbar {
   }
 
   /* Touch devices have no hover state: keep member action menu button discoverable */
-  .gs-comm-member-more {
-    opacity: 0.9;
+  .gs-comm-member-more,
+  .gs-comm-row-expand {
+    opacity: 0.65;
+    pointer-events: auto;
   }
 }
 

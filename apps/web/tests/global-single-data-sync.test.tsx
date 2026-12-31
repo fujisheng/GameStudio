@@ -1212,7 +1212,13 @@ describe("Global <-> Single-Project Data Sync across all 7 domains", () => {
     fireEvent.click(await screen.findByTestId(`project-switcher-item-${PROJ_ALPHA.id}`));
     await waitFor(() => {
       expect(screen.getByTestId("project-switcher-trigger")).not.toHaveAttribute("data-scope", "all");
-      expect(screen.queryByTestId("inbox-detail-canvas")).not.toBeInTheDocument();
+      // Desktop 3+1 auto-select may open the next unread Alpha item,
+      // but must NEVER keep foreign Beta detail or read Alpha item.
+      const activeDetail = screen.queryByTestId("inbox-detail-canvas");
+      if (activeDetail) {
+        expect(activeDetail.getAttribute("data-selected-item-id")).not.toBe("digest:msg-b-1");
+        expect(activeDetail.getAttribute("data-selected-item-id")).not.toBe("digest:msg-a-1");
+      }
       expect(screen.queryByTestId("col2-inbox-item-digest:msg-a-1")).not.toBeInTheDocument();
     });
   });

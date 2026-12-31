@@ -622,7 +622,7 @@ describe("Worker Session Detail Page Redesign (Breadcrumb + Orca Collapsible Bor
     // Collapsed by default: only 1 process_run block, prior steps hidden, failed & running surfaced
     const run = within(stream).getByTestId("worker-process-run-pr-wse-think-1");
     expect(run).toHaveAttribute("data-expanded", "false");
-    expect(run).toHaveTextContent("已执行 20 步过程");
+    expect(run).toHaveTextContent("已执行 22 步过程");
     expect(within(run).getByTestId("worker-tool-call-tc-failed-1")).toBeInTheDocument();
     expect(within(run).getByTestId("worker-tool-call-tc-running-1")).toBeInTheDocument();
     expect(within(run).queryByTestId("worker-tool-call-tc-1")).toBeNull();

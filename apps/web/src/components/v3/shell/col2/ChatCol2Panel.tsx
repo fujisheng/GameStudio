@@ -169,7 +169,7 @@ function BotRowShell({
                   data-testid={`comm-member-time-${node.botKey}`}
                   className={`gs-comm-row-time font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)] transition-opacity ${
                     hasHoverActions
-                      ? "group-hover:opacity-0 group-focus-within:opacity-0"
+                      ? "group-hover:opacity-0"
                       : ""
                   }`}
                 >
@@ -177,7 +177,7 @@ function BotRowShell({
                 </span>
               ) : null}
               {hasHoverActions ? (
-                <div className="gs-comm-row-actions pointer-events-none absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-0.5 pl-1.5 group-hover:pointer-events-auto group-focus-within:pointer-events-auto">
+                <div className="gs-comm-row-actions pointer-events-none absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-0.5 pl-1.5 group-hover:pointer-events-auto">
                   {hasMoreButton && node.member ? (
                     <button
                       type="button"
@@ -203,7 +203,7 @@ function BotRowShell({
                         ev.stopPropagation();
                         onToggleExpand();
                       }}
-                      className="gs-comm-row-expand gs-comm-row-action-btn pointer-events-none inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border-0 bg-transparent opacity-0 transition-opacity hover:text-[var(--foreground)] group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+                      className="gs-comm-row-expand gs-comm-row-action-btn pointer-events-none inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border-0 bg-transparent opacity-0 transition-opacity hover:text-[var(--foreground)] group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
                     >
                       <StudioIcon
                         name={isExpanded ? "chevron-down" : "chevron-right"}

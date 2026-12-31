@@ -12,7 +12,6 @@ import type {
   ExecutionTelemetry,
   Project,
   Runner,
-  ServerToWebEvent,
   User,
   WorkerLiveActivityProtocol,
   WorkerStreamEntry,
@@ -74,7 +73,7 @@ import {
 } from "../server-restart";
 import { useNotificationsEnabled } from "../v3/native-notifications";
 import { GS_WEB_UPDATE_READY_EVENT } from "../web-build";
-import { StudioWsClient, type WsConnectionStatus } from "../ws";
+import { StudioWsClient, type StudioWsEvent, type WsConnectionStatus } from "../ws";
 import {
   checkUserPermission,
   summarizeStreamEntrySnippet,
@@ -265,7 +264,7 @@ export function useConnectionSlice({
   const wsClientRef = useRef<StudioWsClient | null>(null);
   const prevWsStatusRef = useRef<WsConnectionStatus>("disconnected");
   const hasConnectedOnceRef = useRef(false);
-  const handleWsEventRef = useRef<(ev: ServerToWebEvent) => void>(() => {});
+  const handleWsEventRef = useRef<(ev: StudioWsEvent) => void>(() => {});
   const recoverInFlightRef = useRef<Promise<void> | null>(null);
   const [liveWorkerActivityByTicketId, setLiveWorkerActivityByTicketId] =
     useState<Record<string, LiveWorkerActivitySnapshot>>({});
@@ -1019,7 +1018,7 @@ export function useConnectionSlice({
   );
 
   const handleWsEvent = useCallback(
-    (ev: ServerToWebEvent) => {
+    (ev: StudioWsEvent) => {
       switch (ev.type) {
         case "transcript.delta": {
           const entry: TranscriptDeltaEntry = {
@@ -1170,7 +1169,8 @@ export function useConnectionSlice({
           studioInvalidationBus.invalidate("org_members", ev.projectId, "ws_org_member");
           break;
         }
-        case "org.message.created": {
+        case "org.message.created":
+        case "org.message.updated": {
           studioInvalidationBus.invalidateMany([
             { domain: "org_messages", scopeKey: ev.projectId, reason: "ws_org_message" },
             { domain: "org_inbox", reason: "ws_org_message" },

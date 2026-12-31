@@ -1,4 +1,6 @@
+import { useState } from "react";
 import type {
+  TaskArtifactItem,
   TaskArtifactOpenTarget,
   TaskProcessRecord,
 } from "@gamestudio/protocol";
@@ -6,6 +8,7 @@ import { StudioIcon, type StudioIconName } from "../../icons";
 
 export interface TaskProcessRecordsSectionProps {
   processRecords: ReadonlyArray<TaskProcessRecord>;
+  processThumbnails?: ReadonlyArray<TaskArtifactItem>;
   onOpenTarget: (target: TaskArtifactOpenTarget) => void;
   onOpenSummary: () => void;
 }
@@ -33,10 +36,13 @@ function recordIcon(kind: TaskProcessRecord["kind"]): StudioIconName {
  */
 export function TaskProcessRecordsSection({
   processRecords,
+  processThumbnails = [],
   onOpenTarget,
   onOpenSummary,
 }: TaskProcessRecordsSectionProps) {
-  if (processRecords.length === 0) {
+  const [failedThumbIds, setFailedThumbIds] = useState<ReadonlySet<string>>(() => new Set());
+
+  if (processRecords.length === 0 && processThumbnails.length === 0) {
     return null;
   }
 
@@ -95,6 +101,41 @@ export function TaskProcessRecordsSection({
           );
         })}
       </div>
+      {processThumbnails.length > 0 ? (
+        <div
+          data-testid="work-detail-process-thumbnails"
+          className="flex flex-wrap items-center gap-2 pt-1"
+        >
+          {processThumbnails.map((img) => {
+            const failed = failedThumbIds.has(img.id) || !img.thumbnailUrl;
+            if (failed) return null;
+            return (
+              <button
+                key={img.id}
+                type="button"
+                title={img.title}
+                data-testid={`work-detail-process-thumb-${img.id}`}
+                onClick={() => onOpenTarget(img.openTarget)}
+                className="gs-ring-hairline group relative h-[48px] w-[78px] shrink-0 overflow-hidden rounded-[6px] border-0 bg-[var(--app-shell,var(--gs-bg))] p-0 transition-opacity hover:opacity-90"
+              >
+                <img
+                  src={img.thumbnailUrl!}
+                  alt={img.title}
+                  loading="lazy"
+                  className="h-full w-full object-cover"
+                  onError={() =>
+                    setFailedThumbIds((prev) => {
+                      const next = new Set(prev);
+                      next.add(img.id);
+                      return next;
+                    })
+                  }
+                />
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
     </section>
   );
 }

@@ -6,7 +6,13 @@ import {
   type ProjectOrgMember,
   type SupervisorMission,
 } from "@gamestudio/protocol";
-import { api, dispatchAttachmentUrl, STUDIO_GLOBAL_SCOPE_ID } from "../../../lib/api";
+import {
+  api,
+  dispatchAttachmentUrl,
+  formatFriendlyApiError,
+  isUnauthorizedApiError,
+  trySilentLocalDesktopReauth,
+} from "../../../lib/api";
 import {
   createMemberSession,
   formatCommTime,
@@ -80,7 +86,6 @@ import {
   type OrgMessageCardProps,
 } from "./OrgMessageCard";
 import { useBotLiveTurnStream, useMarkOrgThreadRead } from "./use-bot-live-turn-stream";
-import { SupervisorMissionStrip } from "./SupervisorMissionStrip";
 
 export interface MemberChatViewProps {
   scope?: CommScope;
@@ -111,7 +116,7 @@ export function MemberChatView({
   member,
   sessions,
   activeThreadId,
-  missions,
+  missions: _missions,
   headerActions,
   mobileStatusSubtitle,
   onSelectSession,
@@ -133,7 +138,6 @@ export function MemberChatView({
   );
   const isBot = isBotMemberKind(member.kind);
   const messagesVersion = studio?.orgMessagesVersionByProject?.[projectId] ?? 0;
-  const turnsVersion = studio?.orgTurnsVersionByProject?.[projectId] ?? 0;
 
   const activeThread = useMemo(
     () =>
@@ -158,9 +162,6 @@ export function MemberChatView({
   const [searchQuery, setSearchQuery] = useState("");
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [mobileOutlineOpen, setMobileOutlineOpen] = useState(false);
-  const [loadedMissions, setLoadedMissions] = useState<SupervisorMission[]>(
-    missions ? [...missions] : [],
-  );
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
   const lastSessionKeyRef = useRef<string | null>(null);
@@ -226,7 +227,7 @@ export function MemberChatView({
       setLoadedSessionKey(reqSessionKey);
     } catch (err) {
       if (reqSeqRef.current !== seq) return;
-      setError(err instanceof Error ? err.message : "加载会话消息失败");
+      setError(formatFriendlyApiError(err, "加载会话消息失败"));
       setLoadedSessionKey(reqSessionKey);
     } finally {
       if (reqSeqRef.current === seq) {
@@ -254,37 +255,6 @@ export function MemberChatView({
       }
     });
   }, [loadMessages, projectId]);
-
-  useEffect(() => {
-    if (missions !== undefined) {
-      setLoadedMissions([...missions]);
-      return;
-    }
-    if (projectId === STUDIO_GLOBAL_SCOPE_ID) {
-      setLoadedMissions([]);
-      return;
-    }
-    if (typeof api.listProjectMissions !== "function") return;
-    let active = true;
-    void api
-      .listProjectMissions(projectId, {
-        ownerMemberId: member.memberId,
-        limit: 5,
-      })
-      .then((res) => {
-        if (active && Array.isArray(res?.missions)) {
-          setLoadedMissions(res.missions);
-        }
-      })
-      .catch(() => {
-        // Quiet fallback when optional mission endpoint is unavailable
-      });
-    return () => {
-      active = false;
-    };
-  }, [member.memberId, missions, projectId, turnsVersion]);
-
-  const effectiveMissions = missions ?? loadedMissions;
 
   const latestTurnOutcome = activeThread
     ? (studio?.latestTurnOutcomeByThreadId?.[activeThread.id] ?? null)
@@ -633,37 +603,26 @@ export function MemberChatView({
           ) : undefined
         }
         belowHeader={
-          effectiveMissions.length > 0 || searchOpen ? (
-            <>
-              <SupervisorMissionStrip
-                missions={effectiveMissions}
-                threadId={activeThread?.id ?? null}
-                testId="member-chat-mission-strip"
-                compactHeaderHeight
-                onJumpToMessage={handleSelectOutlineTurn}
+          searchOpen ? (
+            <div className="gs-hairline-b flex h-[36px] shrink-0 items-center gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4">
+              <StudioIcon name="search" size="xs" tone="muted" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索私聊消息…"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-muted))]"
               />
-              {searchOpen ? (
-                <div className="gs-hairline-b flex h-[36px] shrink-0 items-center gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4">
-                  <StudioIcon name="search" size="xs" tone="muted" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="搜索私聊消息…"
-                    className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-muted))]"
-                  />
-                  {searchQuery ? (
-                    <IconActionButton
-                      icon="close"
-                      size="sm"
-                      label="清空搜索"
-                      tooltip="清空搜索"
-                      onClick={() => setSearchQuery("")}
-                    />
-                  ) : null}
-                </div>
+              {searchQuery ? (
+                <IconActionButton
+                  icon="close"
+                  size="sm"
+                  label="清空搜索"
+                  tooltip="清空搜索"
+                  onClick={() => setSearchQuery("")}
+                />
               ) : null}
-            </>
+            </div>
           ) : null
         }
       />
@@ -698,8 +657,15 @@ export function MemberChatView({
           <ErrorState
             size="sm"
             title="私聊消息加载失败"
-            message={error}
-            onRetry={() => void loadMessages()}
+            message={formatFriendlyApiError(error)}
+            retryLabel={isUnauthorizedApiError(error) ? "重新连接" : "重试"}
+            onRetry={() => {
+              if (isUnauthorizedApiError(error)) {
+                void trySilentLocalDesktopReauth().finally(() => void loadMessages());
+              } else {
+                void loadMessages();
+              }
+            }}
           />
         ) : visibleMessages.length === 0 ? (
           <EmptyState
@@ -926,13 +892,54 @@ export function MemberChatView({
                 messages={messages}
                 onJumpToMessage={handleSelectOutlineTurn}
               />
+              {error && messages.length > 0 ? (
+                <div
+                  role="alert"
+                  className="gs-callout gs-callout-danger mb-1.5 flex items-center justify-between gap-2 rounded-[8px] px-3 py-1.5 text-[12px]"
+                >
+                  <span className="min-w-0 truncate">{formatFriendlyApiError(error)}</span>
+                  <button
+                    type="button"
+                    data-testid={
+                      isUnauthorizedApiError(error)
+                        ? "chat-reconnect-auth-btn"
+                        : "member-chat-retry-btn"
+                    }
+                    onClick={() => {
+                      if (isUnauthorizedApiError(error)) {
+                        void trySilentLocalDesktopReauth().finally(() => void loadMessages());
+                      } else {
+                        void loadMessages();
+                      }
+                    }}
+                    className="gs-btn-ghost shrink-0 rounded-[6px] px-2 py-0.5 text-[11px] font-medium"
+                  >
+                    {isUnauthorizedApiError(error) ? "重新连接" : "重试"}
+                  </button>
+                </div>
+              ) : null}
               {sendError ? (
                 <div
                   role="alert"
                   data-testid="member-chat-send-error"
-                  className="gs-callout gs-callout-danger mb-1.5 rounded-[8px] px-3 py-1.5 text-[12px]"
+                  className="gs-callout gs-callout-danger mb-1.5 flex items-center justify-between gap-2 rounded-[8px] px-3 py-1.5 text-[12px]"
                 >
-                  {sendError}
+                  <span className="min-w-0 truncate">{formatFriendlyApiError(sendError)}</span>
+                  {isUnauthorizedApiError(sendError) ? (
+                    <button
+                      type="button"
+                      data-testid="chat-reconnect-auth-btn"
+                      onClick={() => {
+                        void trySilentLocalDesktopReauth().finally(() => {
+                          setSendError(null);
+                          void loadMessages();
+                        });
+                      }}
+                      className="gs-btn-ghost shrink-0 rounded-[6px] px-2 py-0.5 text-[11px] font-medium"
+                    >
+                      重新连接
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </>

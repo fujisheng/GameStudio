@@ -69,6 +69,9 @@ import {
   type StudioGlobalThread,
   type TicketDependencyBlockedState,
   type TicketDependencyProgress,
+  formatFriendlyApiError,
+  isUnauthorizedApiError,
+  trySilentLocalDesktopReauth,
 } from "../lib/api";
 import {
   appendPendingChatQuote,
@@ -350,7 +353,7 @@ export function StudioGlobalDispatcherChatView({
       );
       setLoadError(null);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "加载通用调度对话失败");
+      setLoadError(formatFriendlyApiError(err, "加载通用调度对话失败"));
     } finally {
       setLoading(false);
     }
@@ -1023,14 +1026,28 @@ export function StudioGlobalDispatcherChatView({
               )}
 
               {loadError && (
-                <div className="gs-callout gs-callout-danger rounded-xl px-4 py-2.5 text-xs flex items-center justify-between gap-2">
-                  <span>{loadError}</span>
+                <div
+                  role="alert"
+                  className="gs-callout gs-callout-danger rounded-xl px-4 py-2.5 text-xs flex items-center justify-between gap-2"
+                >
+                  <span className="min-w-0 truncate">{formatFriendlyApiError(loadError)}</span>
                   <button
                     type="button"
-                    onClick={() => void loadState()}
+                    data-testid={
+                      isUnauthorizedApiError(loadError)
+                        ? "chat-reconnect-auth-btn"
+                        : "global-dispatch-retry-btn"
+                    }
+                    onClick={() => {
+                      if (isUnauthorizedApiError(loadError)) {
+                        void trySilentLocalDesktopReauth().finally(() => void loadState());
+                      } else {
+                        void loadState();
+                      }
+                    }}
                     className="underline font-medium shrink-0"
                   >
-                    重试
+                    {isUnauthorizedApiError(loadError) ? "重新连接" : "重试"}
                   </button>
                 </div>
               )}
