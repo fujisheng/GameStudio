@@ -75,9 +75,74 @@ function sumRecordValues(map: Record<string, number>): number {
   return sum;
 }
 
+export const DEFAULT_INVALIDATION_COALESCE_MS = 200;
+
+export interface CreateInvalidationBusOptions {
+  /** Minimum interval per (domain, scopeKey) before emitting another invalidation (leading + trailing). */
+  coalesceWindowMs?: number;
+}
+
+export interface SingleFlightRunner {
+  run: (key: string, fn: () => Promise<void>) => Promise<void>;
+  hasInFlight: (key: string) => boolean;
+  reset: () => void;
+}
+
+/**
+ * Deduplicates concurrent async refreshes sharing the same key into
+ * at most one in-flight call plus one trailing rerun.
+ */
+export function createSingleFlightRunner(): SingleFlightRunner {
+  const inFlight = new Map<string, Promise<void>>();
+  const pendingTail = new Map<string, () => Promise<void>>();
+
+  const run = (key: string, fn: () => Promise<void>): Promise<void> => {
+    const existing = inFlight.get(key);
+    if (existing) {
+      pendingTail.set(key, fn);
+      return existing;
+    }
+
+    const promise = (async () => {
+      let nextFn: (() => Promise<void>) | undefined = fn;
+      while (nextFn) {
+        try {
+          await nextFn();
+        } catch {
+          // Callers handle their own errors/state; runner guarantees tail drain.
+        }
+        nextFn = pendingTail.get(key);
+        if (nextFn) {
+          pendingTail.delete(key);
+        }
+      }
+    })().finally(() => {
+      if (inFlight.get(key) === promise) {
+        inFlight.delete(key);
+      }
+      pendingTail.delete(key);
+    });
+
+    inFlight.set(key, promise);
+    return promise;
+  };
+
+  return {
+    run,
+    hasInFlight: (key: string) => inFlight.has(key),
+    reset: () => {
+      inFlight.clear();
+      pendingTail.clear();
+    },
+  };
+}
+
+export const studioSingleFlight = createSingleFlightRunner();
+
 export interface InvalidationBus {
   invalidate: (domain: InvalidationDomain, scopeKey?: string, reason?: string) => void;
   invalidateMany: (targets: ReadonlyArray<InvalidationTarget>) => void;
+  flushPending: () => void;
   getVersion: (domain: InvalidationDomain, scopeKey?: string) => number;
   getDomainSum: (domain: InvalidationDomain) => number;
   getSnapshot: () => InvalidationSnapshot;
@@ -91,12 +156,18 @@ export interface InvalidationBus {
   reset: () => void;
 }
 
-export function createInvalidationBus(): InvalidationBus {
+export function createInvalidationBus(
+  options: CreateInvalidationBusOptions = {},
+): InvalidationBus {
+  const coalesceWindowMs = Math.max(0, options.coalesceWindowMs ?? 0);
   let snapshot: InvalidationSnapshot = createInitialSnapshot();
   const globalListeners = new Set<Listener>();
   const domainListeners = new Map<InvalidationDomain, Set<Listener>>();
   const keyListeners = new Map<string, Set<Listener>>();
   const domainSums = new Map<InvalidationDomain, number>();
+  const lastFlushedAtByKey = new Map<string, number>();
+  const pendingTargetsByKey = new Map<string, InvalidationTarget>();
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
   const applyTargetToSnapshot = (
     draft: InvalidationSnapshot,
@@ -234,23 +305,112 @@ export function createInvalidationBus(): InvalidationBus {
     }
   };
 
-  const invalidateMany = (targets: ReadonlyArray<InvalidationTarget>): void => {
+  const clearFlushTimer = (): void => {
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+  };
+
+  const commitBatch = (targets: ReadonlyArray<InvalidationTarget>, now: number): void => {
     if (targets.length === 0) return;
     const nextDraft: InvalidationSnapshot = { ...snapshot };
     const mutatedDomains = new Set<InvalidationDomain>();
     const mutatedKeys = new Set<string>();
+    const seenKeys = new Set<string>();
     let changed = false;
 
     for (const target of targets) {
+      const k = listenerKey(target.domain, target.scopeKey);
+      if (seenKeys.has(k)) continue;
+      seenKeys.add(k);
       if (applyTargetToSnapshot(nextDraft, mutatedDomains, target)) {
         changed = true;
-        mutatedKeys.add(listenerKey(target.domain, target.scopeKey));
+        mutatedKeys.add(k);
         mutatedKeys.add(listenerKey(target.domain, undefined));
+        lastFlushedAtByKey.set(k, now);
       }
     }
     if (!changed) return;
     snapshot = nextDraft;
     notifyTargets(mutatedDomains, mutatedKeys);
+  };
+
+  const scheduleFlushTimer = (now: number): void => {
+    if (pendingTargetsByKey.size === 0 || coalesceWindowMs <= 0) {
+      clearFlushTimer();
+      return;
+    }
+    let earliestDueAt = Number.POSITIVE_INFINITY;
+    for (const key of pendingTargetsByKey.keys()) {
+      const last = lastFlushedAtByKey.get(key) ?? 0;
+      const dueAt = last + coalesceWindowMs;
+      if (dueAt < earliestDueAt) {
+        earliestDueAt = dueAt;
+      }
+    }
+    const delay = Math.max(0, earliestDueAt - now);
+    clearFlushTimer();
+    flushTimer = setTimeout(() => {
+      flushTimer = null;
+      const tickNow = Date.now();
+      const dueTargets: InvalidationTarget[] = [];
+      for (const [key, target] of Array.from(pendingTargetsByKey.entries())) {
+        const last = lastFlushedAtByKey.get(key) ?? 0;
+        if (tickNow - last >= coalesceWindowMs) {
+          dueTargets.push(target);
+          pendingTargetsByKey.delete(key);
+        }
+      }
+      if (dueTargets.length > 0) {
+        commitBatch(dueTargets, tickNow);
+      }
+      if (pendingTargetsByKey.size > 0) {
+        scheduleFlushTimer(tickNow);
+      }
+    }, delay);
+  };
+
+  const flushPending = (): void => {
+    clearFlushTimer();
+    if (pendingTargetsByKey.size === 0) return;
+    const dueTargets = Array.from(pendingTargetsByKey.values());
+    pendingTargetsByKey.clear();
+    commitBatch(dueTargets, Date.now());
+  };
+
+  const invalidateMany = (targets: ReadonlyArray<InvalidationTarget>): void => {
+    if (targets.length === 0) return;
+    if (coalesceWindowMs <= 0) {
+      commitBatch(targets, Date.now());
+      return;
+    }
+    const now = Date.now();
+    const immediate: InvalidationTarget[] = [];
+    const seenImmediate = new Set<string>();
+    let queuedAny = false;
+
+    for (const target of targets) {
+      const k = listenerKey(target.domain, target.scopeKey);
+      const last = lastFlushedAtByKey.get(k);
+      if (last === undefined || now - last >= coalesceWindowMs) {
+        if (!seenImmediate.has(k)) {
+          seenImmediate.add(k);
+          immediate.push(target);
+        }
+        pendingTargetsByKey.delete(k);
+      } else {
+        pendingTargetsByKey.set(k, target);
+        queuedAny = true;
+      }
+    }
+
+    if (immediate.length > 0) {
+      commitBatch(immediate, now);
+    }
+    if (queuedAny) {
+      scheduleFlushTimer(now);
+    }
   };
 
   const invalidate = (
@@ -357,6 +517,9 @@ export function createInvalidationBus(): InvalidationBus {
   };
 
   const reset = (): void => {
+    clearFlushTimer();
+    lastFlushedAtByKey.clear();
+    pendingTargetsByKey.clear();
     snapshot = createInitialSnapshot();
     domainSums.clear();
     const allDomains = new Set<InvalidationDomain>([
@@ -378,6 +541,7 @@ export function createInvalidationBus(): InvalidationBus {
   return {
     invalidate,
     invalidateMany,
+    flushPending,
     getVersion,
     getDomainSum,
     getSnapshot,
@@ -388,7 +552,9 @@ export function createInvalidationBus(): InvalidationBus {
   };
 }
 
-export const studioInvalidationBus = createInvalidationBus();
+export const studioInvalidationBus = createInvalidationBus({
+  coalesceWindowMs: DEFAULT_INVALIDATION_COALESCE_MS,
+});
 
 export function invalidateDomain(
   domain: InvalidationDomain,

@@ -40,12 +40,44 @@ export interface ExtractHumanReadableMandateOptions {
   excludeText?: string | null;
 }
 
+const EXPANDED_METADATA_HEADER_RE =
+  /^\s*\[(?:探索方案|创意方案|自动展开工单|方案展开)[^\]\n]*(?:\||｜)[^\]\n]*\]\s*/i;
+const EXPANDED_METADATA_GOAL_RE = /(?:目标|goal)\s*[:：]\s*([^\]|｜\n]+)/i;
+
+/**
+ * Strips auto-generated expansion metadata header prefixes (such as
+ * `[探索方案 plan-xxx 展开工单 | 目标: ...]`) so users only read the real task brief.
+ * If stripping leaves no body text, falls back to the human goal inside the header.
+ */
+export function stripTaskMetadataPrefixes(
+  rawText: string | null | undefined,
+): string {
+  if (!rawText) return "";
+  let text = rawText.trim();
+  if (!text) return "";
+
+  let fallbackGoal = "";
+  while (EXPANDED_METADATA_HEADER_RE.test(text)) {
+    const match = EXPANDED_METADATA_HEADER_RE.exec(text);
+    if (!match) break;
+    if (!fallbackGoal) {
+      const goalMatch = EXPANDED_METADATA_GOAL_RE.exec(match[0]);
+      if (goalMatch?.[1]?.trim()) {
+        fallbackGoal = goalMatch[1].trim();
+      }
+    }
+    text = text.slice(match[0].length).trim();
+  }
+
+  return text || fallbackGoal;
+}
+
 export function extractHumanReadableMandate(
   rawText: string | null | undefined,
   options?: ExtractHumanReadableMandateOptions,
 ): string {
   if (!rawText) return "";
-  const trimmed = rawText.trim();
+  const trimmed = stripTaskMetadataPrefixes(rawText);
   if (!trimmed) return "";
 
   const isInternalBoilerplate = looksLikeInternalDispatchPrompt(trimmed);

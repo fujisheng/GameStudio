@@ -1092,7 +1092,7 @@ export function GroupChatView({
                     extra={
                       msg.hopCount > 0 ? (
                         <span className="font-mono text-[11px] text-[var(--muted-foreground)]">
-                          hop {msg.hopCount}
+                          第 {msg.hopCount} 轮
                         </span>
                       ) : null
                     }

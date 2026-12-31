@@ -160,17 +160,68 @@ export function stripInternalChatIds(raw: string): string {
 
 function looksLikeRawToolOrEnvNoise(text: string): boolean {
   return (
-    /^(?:Run\s+)?(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]*)\s+)+(?:mcp_|npx|npm|node|vitest|tsc|git|bash|sh)/i.test(
+    /^(?:Run\s+)?(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s]*)\s+)+(?:mcp_|npx|npm|node|vitest|tsc|git|bash|sh|zsh|python|curl)/i.test(
       text,
     ) ||
-    /^(?:Run\s+)?(?:mcp_[a-z0-9_.-]+|tool_call\s*:|gs-worker[_\s])/i.test(text)
+    /^(?:Run\s+)?(?:mcp_[a-z0-9_.-]+|tool_call\s*:|gs-worker[_\s])/i.test(text) ||
+    /^(?:Run\s+)?(?:exit\s+plan\s+mode|enter\s+plan\s+mode|read_file|edit_file|write_file|run_command|batch_search|apply_edits|quick_outline|run_checks|invoke_subagent|send_message|update_steps|workspace_[a-z0-9_]+)\b/i.test(
+      text,
+    )
   );
 }
 
-export function sanitizeSupervisorPreview(raw?: string | null): string {
-  if (!raw) return "总控调度会话";
-  const withoutIds = stripInternalChatIds(raw);
-  const cleaned = withoutIds
+function looksLikeShellOrCodeNoise(text: string): boolean {
+  if (/<<-?\s*['"]?[A-Za-z_][A-Za-z0-9_]*['"]?/.test(text)) {
+    return true;
+  }
+  if (
+    /^(?:node|npm|npx|bash|sh|zsh|python3?|git|cd|ls|cat|rg|grep|sed|awk|curl|mkdir|rm|cp|mv)\s+(?:-|\/|\.|<<|['"`])/i.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(?:const|let|var|function|require\(|console\.log\(|assert\.|process\.env|=>)\b/.test(
+      text,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+const ENGLISH_REASONING_PREFIX_RE =
+  /^(?:I\s+(?:will|should|need|am|can|have|'ll|'m)|Let\s+me|Let's|We\s+(?:should|need|will|can)|Now\s+(?:I|let|we)|First,\s+|Next,\s+|Currently\s+|Checking\s+|Inspecting\s+|Analyzing\s+|Reviewing\s+|Looking\s+at\b|Repository\s+|Available\s+tooling\b|The\s+(?:repository|project|workspace|codebase|file|build|test)\b|Based\s+on\b|To\s+(?:verify|check|inspect|fix|understand)\b)/i;
+
+function isPredominantlyEnglishReasoning(text: string): boolean {
+  const cjkCount = (text.match(/[\u4e00-\u9fff]/g) ?? []).length;
+  const asciiWordTokens = text
+    .trim()
+    .split(/\s+/)
+    .filter((token) => /[A-Za-z]{2,}/.test(token));
+  if (cjkCount < 2 && ENGLISH_REASONING_PREFIX_RE.test(text.trim())) {
+    return true;
+  }
+  if (cjkCount < 2 && asciiWordTokens.length >= 4) {
+    return true;
+  }
+  if (asciiWordTokens.length >= 6 && cjkCount < asciiWordTokens.length) {
+    return true;
+  }
+  return false;
+}
+
+export function sanitizeSupervisorPreview(
+  raw?: string | null,
+  fallback = "总控调度会话",
+): string {
+  if (!raw) return fallback;
+  const flattened = stripInternalChatIds(raw.replace(/\r?\n+/g, " "));
+  if (looksLikeRawToolOrEnvNoise(flattened) || looksLikeShellOrCodeNoise(flattened)) {
+    return "正在执行后台任务";
+  }
+  const cleaned = flattened
     .replace(/【[^】]*】(?:\s*\(\d+\))?/g, " ")
     .replace(/(?:^|\s)-\s*item:\d+\b/gi, " ")
     .replace(/\bitem:\d+\b/gi, " ")
@@ -180,10 +231,13 @@ export function sanitizeSupervisorPreview(raw?: string | null): string {
     .replace(/\s+/g, " ")
     .trim();
   if (!cleaned) {
-    return looksLikeRawToolOrEnvNoise(withoutIds) ? "正在执行后台任务" : "总控调度会话";
+    return fallback;
   }
-  if (looksLikeRawToolOrEnvNoise(cleaned)) {
+  if (looksLikeRawToolOrEnvNoise(cleaned) || looksLikeShellOrCodeNoise(cleaned)) {
     return "正在执行后台任务";
+  }
+  if (isPredominantlyEnglishReasoning(cleaned)) {
+    return "正在整理进度";
   }
   return cleaned;
 }
@@ -332,7 +386,9 @@ function buildWorkerLiveSummary(
   }
   const phase = live?.phase?.trim();
   if (phase && isRunning) return LIVE_PHASE_SHORT_LABELS[phase] ?? phaseMeta.shortLabelZh;
-  if (!isRunning && job.resultSummary?.trim()) return job.resultSummary.trim();
+  if (!isRunning && job.resultSummary?.trim()) {
+    return sanitizeSupervisorPreview(job.resultSummary.trim(), phaseMeta.shortLabelZh || "已完成");
+  }
   if (isRunning) return phaseMeta.shortLabelZh || "实时会话";
   if (executionPhase === "completed") return "已完成";
   if (executionPhase === "failed") return "已失败";
@@ -963,7 +1019,12 @@ export function buildChatSidebarModel({
         topRunning?.liveSummary ||
         topRunning?.title ||
         (hasRunningSession ? "正在输入…" : "") ||
-        latestSession?.lastMessagePreview?.trim() ||
+        (latestSession?.lastMessagePreview?.trim()
+          ? sanitizeSupervisorPreview(
+              latestSession.lastMessagePreview,
+              member?.title?.trim() || "AI 成员",
+            )
+          : "") ||
         latestSession?.title?.trim() ||
         latestWorker?.title ||
         member?.title?.trim() ||

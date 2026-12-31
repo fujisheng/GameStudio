@@ -90,6 +90,52 @@ function formatTime(ts: number): string {
   }
 }
 
+export type EffectiveStructureCheckItem =
+  ProjectStructureAudit["checks"][number] & {
+    statusLabelOverride?: string;
+  };
+
+const NON_GIT_DETAIL_COPY =
+  "未初始化 Git 仓库（影响并行工作区隔离，多工单将退化为串行执行）。";
+
+/**
+ * Ensures non-Git directories never display a misleading green "已通过" status
+ * on the Git workspace isolation / exclude check.
+ */
+export function resolveEffectiveStructureChecks(
+  audit: ProjectStructureAudit,
+): EffectiveStructureCheckItem[] {
+  if (audit.isGitRepo) {
+    return audit.checks;
+  }
+  let sawGitCheck = false;
+  const normalized: EffectiveStructureCheckItem[] = audit.checks.map((chk) => {
+    const isGitCheck =
+      chk.id === "git_hygiene" || /\.git\/info\/exclude/i.test(chk.title);
+    if (!isGitCheck) {
+      return chk;
+    }
+    sawGitCheck = true;
+    return {
+      ...chk,
+      status: "warn",
+      statusLabelOverride: "未初始化 Git",
+      detail: NON_GIT_DETAIL_COPY,
+    };
+  });
+  if (audit.exists && !sawGitCheck) {
+    normalized.push({
+      id: "git_hygiene",
+      title: "Git 仓库与并行工作区隔离",
+      status: "warn",
+      statusLabelOverride: "未初始化 Git",
+      detail: NON_GIT_DETAIL_COPY,
+      autoFixable: false,
+    });
+  }
+  return normalized;
+}
+
 export function ProjectStructureStandardizationPanel({
   projectId,
   projectName,
@@ -197,6 +243,7 @@ export function ProjectStructureStandardizationPanel({
   const gradeMeta = audit
     ? GRADE_META[audit.grade]
     : GRADE_META.unstandardized;
+  const effectiveChecks = audit ? resolveEffectiveStructureChecks(audit) : [];
 
   return (
     <div
@@ -335,9 +382,23 @@ export function ProjectStructureStandardizationPanel({
                 </span>
                 <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                   {ENGINE_TYPE_LABELS[audit.detectedEngine]} ·{" "}
-                  {audit.isGitRepo ? "Git 仓库" : "普通目录"}
+                  {audit.isGitRepo ? "Git 仓库" : "未初始化 Git 仓库"}
                 </span>
               </div>
+              {!audit.isGitRepo && (
+                <div
+                  data-testid="structure-non-git-warning"
+                  role="status"
+                  className="flex items-start gap-2 rounded-lg bg-[var(--warning-soft,var(--gs-warning-soft))] px-3 py-2 text-[11px] leading-snug text-[var(--foreground,var(--gs-text))]"
+                >
+                  <span className="mt-[4px] flex h-[6px] w-[6px] shrink-0 items-center justify-center">
+                    <StatusDot tone="warning" size={6} />
+                  </span>
+                  <span>
+                    未初始化 Git 仓库（影响并行工作区隔离），多任务并行派单将退化为串行执行。
+                  </span>
+                </div>
+              )}
               {audit.protectedZones.length > 0 ? (
                 <div className="flex flex-wrap gap-1.5">
                   {audit.protectedZones.map((zone) => (
@@ -521,11 +582,11 @@ export function ProjectStructureStandardizationPanel({
             {/* 3. 标准结构 8 项体检清单 */}
             <section className="gs-doc-section flex flex-col gap-2">
               <h3 className="text-xs font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-                标准结构合规检查项（{audit.checks.filter((c) => c.status === "pass").length}/
-                {audit.checks.length} 通过）
+                标准结构合规检查项（{effectiveChecks.filter((c) => c.status === "pass").length}/
+                {effectiveChecks.length} 通过）
               </h3>
               <div className="divide-y divide-[var(--border,var(--gs-border))]">
-                {audit.checks.map((chk) => {
+                {effectiveChecks.map((chk) => {
                   const statusMeta = CHECK_STATUS_META[chk.status];
                   return (
                     <div
@@ -549,7 +610,7 @@ export function ProjectStructureStandardizationPanel({
                         data-testid={`structure-check-status-${chk.id}`}
                         className={`shrink-0 text-[11px] font-medium leading-[18px] tabular-nums ${statusMeta.textCls}`}
                       >
-                        {statusMeta.label}
+                        {chk.statusLabelOverride ?? statusMeta.label}
                       </span>
                     </div>
                   );

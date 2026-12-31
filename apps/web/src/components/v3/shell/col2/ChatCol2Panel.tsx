@@ -10,6 +10,7 @@ import { type ProjectOrgMember } from "@gamestudio/protocol";
 import {
   formatHonestWorkerBucketLabel,
   formatRelativeCommTime,
+  sanitizeSupervisorPreview,
 } from "../../../../lib/v3/chat-bot-tree";
 import {
   useCommTreeViewModel,
@@ -839,7 +840,9 @@ export function ChatCol2Panel({
                   </div>
                   <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2">
                     <span className="min-w-0 flex-1 truncate text-[12px] leading-[16px] text-[var(--muted-foreground)]">
-                      {group.lastMessagePreview?.trim() || "暂无消息"}
+                      {group.lastMessagePreview?.trim()
+                        ? sanitizeSupervisorPreview(group.lastMessagePreview, "暂无消息")
+                        : "暂无消息"}
                     </span>
                     {hasUnread ? (
                       <StatusDot

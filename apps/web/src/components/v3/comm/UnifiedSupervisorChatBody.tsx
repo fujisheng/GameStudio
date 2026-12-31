@@ -41,9 +41,11 @@ import {
   isSystemOrgMessage,
 } from "../../../lib/org-message-authorship";
 import {
+  collectConvergedExplorePlanIds,
   evolveOrgThreadMessages,
   formatReplyPreviewSnippet,
   isActiveProgressCapsuleMessage,
+  isProgressCapsuleConvergedByPlan,
   resolveInterleavedReplyAnchor,
 } from "../../../lib/v3/chat-message-evolution";
 import { stripInternalChatIds } from "../../../lib/v3/chat-bot-tree";
@@ -65,6 +67,7 @@ import {
 } from "../../chat/UnifiedMessageStream";
 import { ComposerPendingLinksBar } from "../../composer/ComposerPendingLinksBar";
 import { ChatAutolinkText } from "../../right-dock/ChatAutolinkText";
+import { StudioIcon } from "../../icons";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
 import { IconActionButton } from "../../ui/IconActionButton";
@@ -143,6 +146,8 @@ export function UnifiedSupervisorChatBody({
   const lastSessionKeyRef = useRef<string | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reqSeqRef = useRef(0);
+  const loadMessagesInFlightRef = useRef<Promise<void> | null>(null);
+  const loadMessagesDirtyRef = useRef(false);
   const sessionKey = `${projectId}:${homeThread.id}`;
 
   useEffect(() => {
@@ -186,23 +191,38 @@ export function UnifiedSupervisorChatBody({
   };
 
   const loadMessages = useCallback(async () => {
-    const seq = ++reqSeqRef.current;
-    const reqSessionKey = sessionKey;
-    setError(null);
-    try {
-      const res = await api.listOrgThreadMessages(projectId, homeThread.id);
-      if (reqSeqRef.current !== seq) return;
-      setMessages(Array.isArray(res?.messages) ? res.messages : []);
-      setLoadedSessionKey(reqSessionKey);
-    } catch (err) {
-      if (reqSeqRef.current !== seq) return;
-      setError(formatFriendlyApiError(err, "加载主管对话失败"));
-      setLoadedSessionKey(reqSessionKey);
-    } finally {
-      if (reqSeqRef.current === seq) {
-        setLoading(false);
-      }
+    if (loadMessagesInFlightRef.current) {
+      loadMessagesDirtyRef.current = true;
+      return loadMessagesInFlightRef.current;
     }
+    const run = (async () => {
+      do {
+        loadMessagesDirtyRef.current = false;
+        const seq = ++reqSeqRef.current;
+        const reqSessionKey = sessionKey;
+        setError(null);
+        try {
+          const res = await api.listOrgThreadMessages(projectId, homeThread.id);
+          if (reqSeqRef.current !== seq) return;
+          setMessages(Array.isArray(res?.messages) ? res.messages : []);
+          setLoadedSessionKey(reqSessionKey);
+        } catch (err) {
+          if (reqSeqRef.current !== seq) return;
+          setError(formatFriendlyApiError(err, "加载主管对话失败"));
+          setLoadedSessionKey(reqSessionKey);
+        } finally {
+          if (reqSeqRef.current === seq) {
+            setLoading(false);
+          }
+        }
+      } while (loadMessagesDirtyRef.current);
+    })().finally(() => {
+      if (loadMessagesInFlightRef.current === run) {
+        loadMessagesInFlightRef.current = null;
+      }
+    });
+    loadMessagesInFlightRef.current = run;
+    return run;
   }, [homeThread.id, projectId, sessionKey]);
 
   useEffect(() => {
@@ -258,17 +278,25 @@ export function UnifiedSupervisorChatBody({
       : evolved;
   }, [messages, searchQuery]);
 
-  const { streamMessages, activeProgressCapsules } = useMemo(() => {
+  const { streamMessages, activeProgressCapsules, convergedExplorePlanIds } = useMemo(() => {
+    const converged = collectConvergedExplorePlanIds(visibleMessages);
     const active: OrgMessage[] = [];
     const stream: OrgMessage[] = [];
     for (const msg of visibleMessages) {
-      if (isActiveProgressCapsuleMessage(msg)) {
+      if (
+        isActiveProgressCapsuleMessage(msg) &&
+        !isProgressCapsuleConvergedByPlan(msg, converged)
+      ) {
         active.push(msg);
       } else {
         stream.push(msg);
       }
     }
-    return { streamMessages: stream, activeProgressCapsules: active };
+    return {
+      streamMessages: stream,
+      activeProgressCapsules: active,
+      convergedExplorePlanIds: converged,
+    };
   }, [visibleMessages]);
 
   const messagesById = useMemo(() => {
@@ -613,10 +641,12 @@ export function UnifiedSupervisorChatBody({
                   className="flex min-w-0 items-start gap-2.5"
                 >
                   <span
+                    data-testid="system-message-avatar-icon"
+                    data-avatar-shape="circle"
                     aria-hidden="true"
-                    className="mt-0.5 inline-flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]"
+                    className="mt-0.5 inline-flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))]"
                   >
-                    系统
+                    <StudioIcon name="info" size="sm" strokeWidth={1.75} aria-hidden />
                   </span>
                   <div className="min-w-0 flex-1">
                     <ChatSenderHeaderLine
@@ -742,7 +772,10 @@ export function UnifiedSupervisorChatBody({
           projectId={projectId}
           activeCapsuleMessages={activeProgressCapsules}
           missions={effectiveMissions}
+          convergedPlanIds={convergedExplorePlanIds}
           onOpenAgentSession={onOpenAgentSession}
+          onOpenExplorePlan={onOpenExplorePlan}
+          onOpenReport={onOpenReport}
         />
 
         {liveTurn.isActive ? (

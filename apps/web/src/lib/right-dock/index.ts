@@ -48,6 +48,8 @@ export {
   handleRightDockEscape,
   isExternalLinkBypassEvent,
   openExternalLink,
+  extractCanonicalPlanId,
+  normalizeRightDockPaneKind,
   resolveCanonicalSingletonKey,
   resolveRightDockPaneScope,
   resolveRightDockTabIcon,

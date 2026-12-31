@@ -94,7 +94,118 @@ const TERMINAL_CAPSULE_STATUSES = new Set([
   "stopped",
   "resolved",
   "archived",
+  "expanded",
+  "plan_ready",
+  "ready",
+  "converted",
+  "superseded",
 ]);
+
+const CONVERGED_PLAN_STATUSES = new Set([
+  "plan_ready",
+  "ready",
+  "expanded",
+  "converted",
+  "completed",
+  "done",
+  "archived",
+  "superseded",
+]);
+
+function readPlanIdCandidates(obj: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const key of ["planId", "explorePlanId", "creativePlanId"]) {
+    const val = readNonEmptyString(obj, [key]);
+    if (val) out.push(val);
+  }
+  const nested = obj.creativeReportCard;
+  if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+    const rec = nested as Record<string, unknown>;
+    for (const key of ["planId", "explorePlanId", "id"]) {
+      const val = readNonEmptyString(rec, [key]);
+      if (val) out.push(val);
+    }
+  }
+  return out;
+}
+
+/**
+ * Collects IDs of explore/creative plans (and linked ticket/mission ids) whose
+ * report card has already arrived or reached a ready/expanded/completed state.
+ */
+export function collectConvergedExplorePlanIds(
+  messages: ReadonlyArray<OrgMessage>,
+): Set<string> {
+  const converged = new Set<string>();
+  for (const msg of messages) {
+    const payload = (msg.payload ?? {}) as Record<string, unknown>;
+    const cardKind = readOrgMessageCardKind(msg);
+    const isPlanCard =
+      cardKind === "explore_plan_card" ||
+      cardKind === "explore_plan" ||
+      cardKind === "creative_plan";
+    const nestedCard =
+      payload.creativeReportCard &&
+      typeof payload.creativeReportCard === "object" &&
+      !Array.isArray(payload.creativeReportCard)
+        ? (payload.creativeReportCard as Record<string, unknown>)
+        : null;
+    const planStatus = (
+      readNonEmptyString(payload, ["planStatus", "cardStatus", "status"]) ??
+      (nestedCard ? readNonEmptyString(nestedCard, ["status", "planStatus"]) : null) ??
+      ""
+    ).toLowerCase();
+    const isConverged =
+      isPlanCard ||
+      (nestedCard !== null && CONVERGED_PLAN_STATUSES.has(planStatus)) ||
+      (CONVERGED_PLAN_STATUSES.has(planStatus) && readPlanIdCandidates(payload).length > 0);
+    if (!isConverged) continue;
+
+    for (const pid of readPlanIdCandidates(payload)) {
+      converged.add(pid);
+    }
+    const ticketId = readNonEmptyString(payload, ["ticketId", "jobId"]);
+    if (ticketId && isPlanCard) {
+      converged.add(ticketId);
+    }
+    const missionId = readNonEmptyString(payload, ["missionId"]);
+    if (missionId && isPlanCard) {
+      converged.add(missionId);
+    }
+  }
+  return converged;
+}
+
+/**
+ * Returns true when an active `progress_capsule` corresponds strictly to an
+ * already-converged explore/creative plan report.
+ */
+export function isProgressCapsuleConvergedByPlan(
+  msg: OrgMessage,
+  convergedIds: ReadonlySet<string>,
+): boolean {
+  if (!isProgressCapsuleMessage(msg) || convergedIds.size === 0) return false;
+  const payload = (msg.payload ?? {}) as Record<string, unknown>;
+  const steps = extractRawSteps(payload);
+  if (steps.length > 0) {
+    return steps.every((step) => {
+      const s = (
+        readNonEmptyString(step, ["ticketStatus", "status", "cardStatus"]) ?? "in_progress"
+      ).toLowerCase();
+      if (TERMINAL_CAPSULE_STATUSES.has(s)) return true;
+      const pids = readPlanIdCandidates(step);
+      if (pids.some((id) => convergedIds.has(id))) return true;
+      const jid = readNonEmptyString(step, ["jobId", "ticketId", "id"]);
+      return Boolean(jid && convergedIds.has(jid));
+    });
+  }
+  const pids = readPlanIdCandidates(payload);
+  if (pids.some((id) => convergedIds.has(id))) return true;
+  const ticketId = readNonEmptyString(payload, ["ticketId", "jobId"]);
+  if (ticketId && convergedIds.has(ticketId)) return true;
+  const missionId = readNonEmptyString(payload, ["missionId"]);
+  return Boolean(missionId && convergedIds.has(missionId));
+}
 
 function isProgressCapsuleMessage(msg: OrgMessage): boolean {
   return readOrgMessageCardKind(msg) === CARD_PROGRESS_KIND;

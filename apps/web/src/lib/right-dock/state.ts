@@ -46,12 +46,59 @@ export const BUILTIN_PANE_SCOPE_MAP: Readonly<
   plugin: "utility",
 };
 
+const PLAN_PANE_KIND_ALIASES: ReadonlySet<string> = new Set([
+  "creative_plan",
+  "explore_plan",
+  "explore_plan_card",
+]);
+
+/**
+ * Normalizes legacy/alias pane kind identifiers to their canonical built-in kind.
+ */
+export function normalizeRightDockPaneKind(
+  kind: RightDockPaneKind,
+): RightDockPaneKind {
+  const clean = typeof kind === "string" ? kind.trim().toLowerCase() : "";
+  if (PLAN_PANE_KIND_ALIASES.has(clean)) {
+    return "creative_plan";
+  }
+  return kind;
+}
+
+export function extractCanonicalPlanId(
+  payload?: Record<string, unknown> | null,
+): string {
+  if (!payload) return "";
+  for (const key of [
+    "planId",
+    "explorePlanId",
+    "creativePlanId",
+    "reportId",
+    "id",
+  ]) {
+    const raw = readTrimmedString(payload, key);
+    if (!raw) continue;
+    const normalized = raw
+      .replace(/\\/g, "/")
+      .replace(/^\.?\/?\.gamestudio\/plans\//i, "")
+      .replace(/\.md$/i, "")
+      .trim();
+    if (normalized) return normalized;
+  }
+  return "";
+}
+
 export function resolveRightDockPaneScope(
   kind: RightDockPaneKind,
   defScope?: RightDockPaneScope,
 ): RightDockPaneScope {
   if (defScope) return defScope;
-  return (BUILTIN_PANE_SCOPE_MAP as Record<string, RightDockPaneScope | undefined>)[kind] ?? "utility";
+  const normalizedKind = normalizeRightDockPaneKind(kind);
+  return (
+    (BUILTIN_PANE_SCOPE_MAP as Record<string, RightDockPaneScope | undefined>)[
+      normalizedKind
+    ] ?? "utility"
+  );
 }
 
 function readTrimmedString(
@@ -70,10 +117,11 @@ export function resolveCanonicalSingletonKey(
   kind: RightDockPaneKind,
   payload?: Record<string, unknown> | null,
 ): string | null | undefined {
+  const normalizedKind = normalizeRightDockPaneKind(kind);
   const p = payload ?? {};
   const pid = readTrimmedString(p, "projectId") || "current";
 
-  switch (kind) {
+  switch (normalizedKind) {
     case "work_item": {
       const itemId = readTrimmedString(p, "itemId");
       return itemId ? `wi:${pid}:${itemId}` : null;
@@ -118,8 +166,8 @@ export function resolveCanonicalSingletonKey(
       return threadId ? `thread:${pid}:${threadId}:${rootMessageId}` : null;
     }
     case "creative_plan": {
-      const planId = readTrimmedString(p, "planId");
-      return planId ? `plan:${pid}:${planId}` : null;
+      const planId = extractCanonicalPlanId(p);
+      return planId ? `plan:${planId}` : null;
     }
     case "trace": {
       const jobId = readTrimmedString(p, "jobId");
@@ -329,11 +377,21 @@ export function rightDockReducer(
   switch (action.type) {
     case "open_pane": {
       const { input } = action;
-      const incomingPayload: Record<string, unknown> = input.payload ?? {};
+      const effectiveKind = normalizeRightDockPaneKind(input.kind);
+      const rawPayload: Record<string, unknown> = input.payload ?? {};
+      const incomingPayload: Record<string, unknown> =
+        effectiveKind === "creative_plan"
+          ? (() => {
+              const canonicalPlanId = extractCanonicalPlanId(rawPayload);
+              return canonicalPlanId && !readTrimmedString(rawPayload, "planId")
+                ? { ...rawPayload, planId: canonicalPlanId }
+                : rawPayload;
+            })()
+          : rawPayload;
       const canonical =
         input.singletonKey === null
           ? null
-          : resolveCanonicalSingletonKey(input.kind, incomingPayload);
+          : resolveCanonicalSingletonKey(effectiveKind, incomingPayload);
       const matchKey =
         input.singletonKey === null
           ? null
@@ -347,11 +405,19 @@ export function rightDockReducer(
 
       if (matchKey !== null) {
         const existingIndex = state.tabs.findIndex(
-          (t) => t.kind === input.kind && t.singletonKey === matchKey,
+          (t) =>
+            normalizeRightDockPaneKind(t.kind) === effectiveKind &&
+            t.singletonKey === matchKey,
         );
         if (existingIndex >= 0) {
           const existing = state.tabs[existingIndex]!;
-          const mergedPayload = { ...existing.payload, ...incomingPayload };
+          const existingPid = readTrimmedString(existing.payload, "projectId");
+          const incomingPid = readTrimmedString(incomingPayload, "projectId");
+          const mergedPayload = {
+            ...existing.payload,
+            ...incomingPayload,
+            ...(existingPid && !incomingPid ? { projectId: existingPid } : {}),
+          };
           const nextTitle =
             input.title !== undefined ? input.title : existing.title;
           const payloadUnchanged = shallowEqualRecord(
@@ -377,6 +443,7 @@ export function rightDockReducer(
             idx === existingIndex
               ? {
                   ...t,
+                  kind: effectiveKind,
                   payload: payloadUnchanged ? t.payload : mergedPayload,
                   ...(nextTitle !== undefined ? { title: nextTitle } : {}),
                   ...(shouldActivate ? { lastActiveAt: now } : {}),
@@ -408,13 +475,13 @@ export function rightDockReducer(
           ? state.activeTabId
           : null;
       const resolvedScope = resolveRightDockPaneScope(
-        input.kind,
+        effectiveKind,
         input.scope ?? action.resolvedScope,
       );
 
       const nextTab: RightDockTab = {
         id: action.id,
-        kind: input.kind,
+        kind: effectiveKind,
         ...(input.title !== undefined ? { title: input.title } : {}),
         singletonKey: matchKey,
         payload: { ...incomingPayload },

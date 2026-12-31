@@ -844,8 +844,16 @@ export function CreateProjectModal() {
                             识别类型：{ENGINE_TYPE_LABELS[inspection.detectedEngine]}
                           </span>
                           <span className="opacity-45">·</span>
-                          <span className="text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                            {inspection.isGitRepo ? "Git 仓库" : "普通目录"}
+                          <span
+                            className={
+                              inspection.isGitRepo
+                                ? "text-[var(--muted-foreground,var(--gs-text-secondary))]"
+                                : "text-[var(--warning,var(--gs-warning))]"
+                            }
+                          >
+                            {inspection.isGitRepo
+                              ? "Git 仓库"
+                              : "普通目录（未初始化 Git，影响并行工作区隔离）"}
                           </span>
                           {structureAudit && (
                             <>

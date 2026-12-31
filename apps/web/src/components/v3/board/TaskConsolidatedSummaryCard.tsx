@@ -6,6 +6,10 @@ import {
   type TaskArtifactKind,
   type TaskArtifactOpenTarget,
 } from "@gamestudio/protocol";
+import {
+  dedupeRoleMetricsLine,
+  formatTaskStatusLabelZh,
+} from "../../../lib/task-display-formatters";
 import { StudioIcon, type StudioIconName } from "../../icons";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
 
@@ -241,12 +245,12 @@ export function TaskConsolidatedSummaryCard({
                             {ref.title}
                           </span>
                           <span className="block truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                            {ref.oneLineMetrics}
+                            {dedupeRoleMetricsLine(ref.oneLineMetrics)}
                           </span>
                         </span>
                       </span>
                       <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        <span>{ref.statusLabel}</span>
+                        <span>{formatTaskStatusLabelZh(ref.statusLabel)}</span>
                         <StudioIcon name="arrow-up-right" size="xs" aria-hidden />
                       </span>
                     </button>

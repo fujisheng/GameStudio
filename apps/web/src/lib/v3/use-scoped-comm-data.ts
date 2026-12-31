@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isBotMemberKind, type ProjectOrgMember } from "@gamestudio/protocol";
 import {
+  ApiError,
   api,
   STUDIO_GLOBAL_SCOPE_ID,
   type ProjectDispatchState,
@@ -42,6 +43,13 @@ import {
   setCachedGlobalDispatch,
 } from "../view-cache";
 import { resolveDirectorMember } from "./chat-bot-tree";
+
+function isUnsupportedOrgEndpointError(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    (err.status === 404 || err.status === 405 || err.status === 501)
+  );
+}
 
 export {
   GLOBAL_COMM_SCOPE,
@@ -100,8 +108,10 @@ const subscriberCountByKey = new Map<string, number>();
 const inFlightMembersThreads = new Map<string, Promise<void>>();
 const pendingMembersThreadsVerByKey = new Map<string, string>();
 const inFlightJobs = new Map<string, Promise<void>>();
+const pendingJobsVerByKey = new Map<string, string>();
 const inFlightMemberAgents = new Map<string, Promise<void>>();
 const inFlightGlobalDispatch = new Map<string, Promise<void>>();
+let pendingGlobalDispatchVer: string | null = null;
 const latestVersionKeyByKey = new Map<string, { mt: string; jobs: string }>();
 let cacheRevision = 0;
 let threadsChangedBridgeInstalled = false;
@@ -183,7 +193,11 @@ function evictScopeKey(key: string): void {
   inFlightMembersThreads.delete(key);
   pendingMembersThreadsVerByKey.delete(key);
   inFlightJobs.delete(key);
+  pendingJobsVerByKey.delete(key);
   inFlightGlobalDispatch.delete(key);
+  if (key === commScopeKey(GLOBAL_COMM_SCOPE)) {
+    pendingGlobalDispatchVer = null;
+  }
   const prefix = `${key}::`;
   for (const agentKey of Array.from(inFlightMemberAgents.keys())) {
     if (agentKey.startsWith(prefix)) {
@@ -266,50 +280,63 @@ function fetchMembersAndThreads(
 
   const promise = (async () => {
     try {
-      const [memRes, threadList] = await Promise.all([
+      const membersPromise =
         scope.kind === "project" && typeof api.listProjectOrgMembers === "function"
-          ? api
-              .listProjectOrgMembers(scope.projectId)
-              .catch(() => ({ members: [] as ProjectOrgMember[] }))
+          ? api.listProjectOrgMembers(scope.projectId)
           : scope.kind === "global"
             ? (typeof api.listGlobalOrgMembers === "function"
-                ? api
-                    .listGlobalOrgMembers()
-                    .catch(() =>
-                      typeof api.listProjectOrgMembers === "function"
-                        ? api
-                            .listProjectOrgMembers(STUDIO_GLOBAL_SCOPE_ID)
-                            .catch(() => ({ members: [] as ProjectOrgMember[] }))
-                        : Promise.resolve({ members: [] as ProjectOrgMember[] }),
-                    )
+                ? api.listGlobalOrgMembers().catch(() =>
+                    typeof api.listProjectOrgMembers === "function"
+                      ? api.listProjectOrgMembers(STUDIO_GLOBAL_SCOPE_ID)
+                      : Promise.resolve({ members: [] as ProjectOrgMember[] }),
+                  )
                 : typeof api.listProjectOrgMembers === "function"
-                  ? api
-                      .listProjectOrgMembers(STUDIO_GLOBAL_SCOPE_ID)
-                      .catch(() => ({ members: [] as ProjectOrgMember[] }))
+                  ? api.listProjectOrgMembers(STUDIO_GLOBAL_SCOPE_ID)
                   : Promise.resolve({ members: [] as ProjectOrgMember[] }))
-            : Promise.resolve({ members: [] as ProjectOrgMember[] }),
-        listThreads(scope.kind === "project" ? targetId : GLOBAL_COMM_SCOPE).catch(
-          () => [] as OrgThreadV3[],
-        ),
+            : Promise.resolve({ members: [] as ProjectOrgMember[] });
+      const threadsPromise = listThreads(
+        scope.kind === "project" ? targetId : GLOBAL_COMM_SCOPE,
+      );
+
+      const [memSettled, threadSettled] = await Promise.allSettled([
+        membersPromise,
+        threadsPromise,
       ]);
       const current = getOrCreateEntry(scope);
       if (current.membersThreadsSeq !== reqSeq) return;
-      syncDerivedMembers(
-        current,
-        Array.isArray(memRes?.members) ? memRes.members : [],
-      );
-      current.threads = Array.isArray(threadList) ? threadList : [];
-      current.membersThreadsVersionKey = versionKey;
+
+      let firstError: string | null = null;
+      if (memSettled.status === "fulfilled") {
+        syncDerivedMembers(
+          current,
+          Array.isArray(memSettled.value?.members) ? memSettled.value.members : [],
+        );
+      } else if (!isUnsupportedOrgEndpointError(memSettled.reason)) {
+        const err = memSettled.reason;
+        firstError = err instanceof Error ? err.message : "加载成员列表失败";
+      }
+
+      if (threadSettled.status === "fulfilled") {
+        current.threads = Array.isArray(threadSettled.value)
+          ? threadSettled.value
+          : [];
+      } else if (!isUnsupportedOrgEndpointError(threadSettled.reason) && !firstError) {
+        const err = threadSettled.reason;
+        firstError = err instanceof Error ? err.message : "加载会话列表失败";
+      }
+
+      if (firstError === null) {
+        current.membersThreadsVersionKey = versionKey;
+      }
       current.loadedMembersThreads = true;
       current.loadingMembersThreads = false;
       current.fetchedAt = Date.now();
-      current.error = null;
+      current.error = firstError;
       syncDerivedFlags(current);
       emitCacheChange();
     } catch (err) {
       const current = getOrCreateEntry(scope);
       if (current.membersThreadsSeq !== reqSeq) return;
-      current.membersThreadsVersionKey = versionKey;
       current.loadedMembersThreads = true;
       current.loadingMembersThreads = false;
       current.error = err instanceof Error ? err.message : "加载会话数据失败";
@@ -350,6 +377,9 @@ function fetchProjectJobs(
 
   const existing = inFlightJobs.get(key);
   if (existing && !force) {
+    if (latestVersionKeyByKey.get(key)?.jobs !== versionKey) {
+      pendingJobsVerByKey.set(key, versionKey);
+    }
     return existing;
   }
 
@@ -382,8 +412,6 @@ function fetchProjectJobs(
     } catch {
       const current = getOrCreateEntry(scope);
       if (current.jobsSeq !== reqSeq) return;
-      current.jobs = [];
-      current.jobsVersionKey = versionKey;
       current.loadedJobs = true;
       current.loadingJobs = false;
       syncDerivedFlags(current);
@@ -392,6 +420,13 @@ function fetchProjectJobs(
   })().finally(() => {
     if (inFlightJobs.get(key) === promise) {
       inFlightJobs.delete(key);
+    }
+    const pendingVer = pendingJobsVerByKey.get(key);
+    if (pendingVer) {
+      pendingJobsVerByKey.delete(key);
+      if ((subscriberCountByKey.get(key) ?? 0) > 0 && pendingVer !== versionKey) {
+        void fetchProjectJobs(projectId, pendingVer, { force: true });
+      }
     }
   });
 
@@ -415,7 +450,12 @@ function fetchGlobalDispatchSnapshot(
     return Promise.resolve();
   }
   const existing = inFlightGlobalDispatch.get(key);
-  if (existing && !force) return existing;
+  if (existing && !force) {
+    if (entry.jobsVersionKey !== versionKey) {
+      pendingGlobalDispatchVer = versionKey;
+    }
+    return existing;
+  }
 
   const reqSeq = (entry.globalDispatchSeq += 1);
   entry.loadingJobs = true;
@@ -438,7 +478,6 @@ function fetchGlobalDispatchSnapshot(
     } catch {
       const current = getOrCreateEntry(GLOBAL_COMM_SCOPE);
       if (current.globalDispatchSeq !== reqSeq) return;
-      current.jobsVersionKey = versionKey;
       current.loadingJobs = false;
       syncDerivedFlags(current);
       emitCacheChange();
@@ -446,6 +485,13 @@ function fetchGlobalDispatchSnapshot(
   })().finally(() => {
     if (inFlightGlobalDispatch.get(key) === promise) {
       inFlightGlobalDispatch.delete(key);
+    }
+    const pendingVer = pendingGlobalDispatchVer;
+    if (pendingVer) {
+      pendingGlobalDispatchVer = null;
+      if ((subscriberCountByKey.get(key) ?? 0) > 0 && pendingVer !== versionKey) {
+        void fetchGlobalDispatchSnapshot(pendingVer, { force: true });
+      }
     }
   });
 

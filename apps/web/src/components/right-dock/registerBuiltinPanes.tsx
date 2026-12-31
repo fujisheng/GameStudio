@@ -8,6 +8,7 @@ import {
 import {
   defaultRightDockPaneRegistry,
   registerRightDockPane,
+  resolveCanonicalSingletonKey,
   type BotTurnReplayPanePayload,
   type CapabilityRunPanePayload,
   type ConnectorsPanePayload,
@@ -536,7 +537,10 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     ariaLabel: "创意报告与子规划",
     supportsWide: true,
     resolveSingletonKey: (p) =>
-      p.planId?.trim() ? `plan:${p.projectId?.trim() || "current"}:${p.planId.trim()}` : null,
+      resolveCanonicalSingletonKey(
+        "creative_plan",
+        p as unknown as Record<string, unknown>,
+      ) ?? null,
     resolveTitle: (tab) =>
       tab.title?.trim() || (tab.payload.planId ? `方案 · ${tab.payload.planId}` : "创意方案"),
     resolveShortTitle: (tab) =>

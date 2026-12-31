@@ -46,6 +46,10 @@ import {
 } from "../v3/bot-turn-queue";
 import { studioInvalidationBus } from "../query/invalidation-bus";
 import {
+  extractExecutionStatusFrame,
+  shouldInvalidateForExecutionStatusFrame,
+} from "../query/execution-frame-filter";
+import {
   ensureDesktopLocalServer,
   getAppSessionToken,
   getRelayAccessToken,
@@ -276,6 +280,9 @@ export function useConnectionSlice({
     useState<Record<string, ExecutionTelemetry>>({});
   const executionTelemetryByTicketRef = useRef<
     Record<string, ExecutionTelemetry>
+  >({});
+  const executionStatusFingerprintByTicketRef = useRef<
+    Record<string, string>
   >({});
   const [latestTurnOutcomeByThreadId, setLatestTurnOutcomeByThreadId] =
     useState<Record<string, LatestBotTurnOutcome>>({});
@@ -1253,7 +1260,17 @@ export function useConnectionSlice({
             ...prev,
             [ev.ticketId]: ev.telemetry,
           }));
-          if (ev.isProgressTick !== true) {
+          const statusDecision = shouldInvalidateForExecutionStatusFrame({
+            isProgressTick: ev.isProgressTick,
+            prevFingerprint:
+              executionStatusFingerprintByTicketRef.current[ev.ticketId] ?? null,
+            frame: extractExecutionStatusFrame(ev),
+          });
+          if (statusDecision.nextFingerprint) {
+            executionStatusFingerprintByTicketRef.current[ev.ticketId] =
+              statusDecision.nextFingerprint;
+          }
+          if (statusDecision.shouldInvalidate) {
             const domains: Array<{
               domain: "dispatch" | "global_board" | "work_items";
               scopeKey?: string;
@@ -1262,15 +1279,15 @@ export function useConnectionSlice({
               {
                 domain: "dispatch",
                 scopeKey: ev.projectId,
-                reason: "ws_execution_telemetry",
+                reason: "ws_execution_status",
               },
-              { domain: "global_board", reason: "ws_execution_telemetry" },
+              { domain: "global_board", reason: "ws_execution_status" },
             ];
             if (ev.workItemId) {
               domains.push({
                 domain: "work_items",
                 scopeKey: ev.projectId,
-                reason: "ws_execution_telemetry",
+                reason: "ws_execution_status",
               });
             }
             studioInvalidationBus.invalidateMany(domains);
@@ -1760,6 +1777,7 @@ export function useConnectionSlice({
     liveWorkerActivityByTicketRef.current = {};
     setLiveWorkerActivityByTicketId({});
     executionTelemetryByTicketRef.current = {};
+    executionStatusFingerprintByTicketRef.current = {};
     setExecutionTelemetryByTicketId({});
     setLatestTurnOutcomeByThreadId({});
     setActiveBotTurnQueueByThreadId({});

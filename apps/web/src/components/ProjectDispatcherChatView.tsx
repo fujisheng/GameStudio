@@ -496,6 +496,9 @@ export function ProjectDispatcherChatView({
   const [pendingTurnByProject, setPendingTurnByProject] = useState<
     Record<string, PendingTurnRecord>
   >({});
+  const [lastHeartbeatByProject, setLastHeartbeatByProject] = useState<
+    Record<string, number>
+  >({});
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [justSentPulse, setJustSentPulse] = useState(false);
 
@@ -1578,6 +1581,37 @@ export function ProjectDispatcherChatView({
   const activePendingTurn = projectId
     ? (pendingTurnByProject[projectId] ?? null)
     : null;
+  const activeProjectDispatchVersion = projectId
+    ? (dispatchVersionByProject[projectId] ?? 0)
+    : 0;
+  const activeLastHeartbeatAt = projectId
+    ? (lastHeartbeatByProject[projectId] ?? null)
+    : null;
+  useEffect(() => {
+    if (!projectId) return;
+    if (
+      thread?.status === "planning" ||
+      activePendingTurn?.deliveryState === "accepted"
+    ) {
+      const nextHb = Math.max(
+        Date.now(),
+        activePendingTurn?.sentAt ?? 0,
+        thread?.updatedAt ?? 0,
+      );
+      setLastHeartbeatByProject((prev) => {
+        const cur = prev[projectId] ?? 0;
+        return nextHb > cur ? { ...prev, [projectId]: nextHb } : prev;
+      });
+    }
+  }, [
+    activePendingTurn?.deliveryState,
+    activePendingTurn?.sentAt,
+    activeProjectDispatchVersion,
+    projectId,
+    thread?.latestDigest,
+    thread?.status,
+    thread?.updatedAt,
+  ]);
   const persistedTrackedUserMsg = hasMatchingPersistedUserMessage(
     messages,
     activePendingTurn,
@@ -1594,6 +1628,7 @@ export function ProjectDispatcherChatView({
         messages,
         jobs,
         pendingTurn: activePendingTurn,
+        lastHeartbeatAt: activeLastHeartbeatAt,
         nowMs,
         planningTimeoutMs,
         activeAgent,
@@ -1627,12 +1662,21 @@ export function ProjectDispatcherChatView({
     if (!needsPlanningTimeoutCheck || !derivedStatus) {
       return;
     }
-    const remainingMs = Math.max(250, planningTimeoutMs - derivedStatus.elapsedMs + 50);
+    const remainingMs = Math.max(
+      250,
+      planningTimeoutMs - (derivedStatus.idleElapsedMs ?? derivedStatus.elapsedMs) + 50,
+    );
     const timer = setTimeout(() => {
       setNowMs(Date.now());
     }, remainingMs);
     return () => clearTimeout(timer);
-  }, [needsPlanningTimeoutCheck, planningTimeoutMs, derivedStatus?.stage, derivedStatus?.elapsedMs]);
+  }, [
+    needsPlanningTimeoutCheck,
+    planningTimeoutMs,
+    derivedStatus?.stage,
+    derivedStatus?.idleElapsedMs,
+    activeLastHeartbeatAt,
+  ]);
 
   useEffect(() => {
     if (
