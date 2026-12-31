@@ -77,6 +77,11 @@ export function setCachedKnowledgeListing(projectId: string, listing: ProjectKno
   lruSet(knowledgeListingCache, `${scopePrefix()}::${projectId}`, listing, MAX_PROJECT_ENTRIES);
 }
 
+export function invalidateKnowledgeListingCache(projectId: string): void {
+  if (!projectId) return;
+  knowledgeListingCache.delete(`${scopePrefix()}::${projectId}`);
+}
+
 export function getCachedKnowledgeFile(projectId: string, docPath: string): string | null {
   if (!projectId || !docPath) return null;
   return lruGet(knowledgeFileCache, `${scopePrefix()}::${projectId}::${docPath}`);

@@ -15,9 +15,10 @@ import {
   type Project,
   type ProjectOrgMember,
   type SchedulingErrorCategory,
-  type TaskArtifactKind,
+  type TaskArchetype,
   type TaskArtifactOpenTarget,
   type TaskLifecycleStage,
+  type TaskSubtaskNode,
   type WorkItem,
   type WorkItemDetail,
   type WorkItemPriority,
@@ -47,6 +48,8 @@ import {
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { clearProjectOverviewCache } from "../../../lib/v3/use-project-overview-data";
 import { invalidateScopedWorkItemsCache } from "../../../lib/v3/use-scoped-work-items";
+import { bumpDocsDataVersion } from "../../../lib/v3/docs-col2-store";
+import { invalidateKnowledgeListingCache } from "../../../lib/view-cache";
 import { resolveWorkItemAssigneeDisplay } from "../../../lib/work-item-assignee";
 import { MarkdownContent } from "../../MarkdownContent";
 import { Button } from "../../ui/Button";
@@ -54,12 +57,14 @@ import { EmptyState } from "../../ui/EmptyState";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { type MenuItem } from "../../ui/Menu";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
-import { TaskArtifactsSection } from "./TaskArtifactsSection";
+import { TaskDecisionsSection } from "./TaskDecisionsSection";
 import {
   TaskDetailHeroHeader,
   TaskDetailHeroTitle,
 } from "./TaskDetailHeroHeader";
-import { TaskPropertiesInspector } from "./TaskPropertiesInspector";
+import { TaskInlinePropertiesBar } from "./TaskInlinePropertiesBar";
+import { TaskProcessRecordsSection } from "./TaskProcessRecordsSection";
+import { TaskPublishedDocsSection } from "./TaskPublishedDocsSection";
 import {
   TaskSubtasksTreeSection,
   type TicketTelemetryLookupEntry,
@@ -195,7 +200,9 @@ export function WorkItemDetailCanvas({
   const [reviewPanelOpen, setReviewPanelOpen] = useState(false);
   const [reviewComment, setReviewComment] = useState("");
   const [copiedLink, setCopiedLink] = useState(false);
-  const [propsSheetOpen, setPropsSheetOpen] = useState(false);
+  const [decisionComposerOpen, setDecisionComposerOpen] = useState(false);
+  const [docLinkPickerOpen, setDocLinkPickerOpen] = useState(false);
+  const [showAddChecklistExternal, setShowAddChecklistExternal] = useState(false);
 
   const [editingDesc, setEditingDesc] = useState(false);
   const [descDraft, setDescDraft] = useState("");
@@ -227,7 +234,9 @@ export function WorkItemDetailCanvas({
     setReviewComment("");
     setEditingDesc(false);
     setExtraDiffSummaries([]);
-    setPropsSheetOpen(false);
+    setDecisionComposerOpen(false);
+    setDocLinkPickerOpen(false);
+    setShowAddChecklistExternal(false);
   }, [itemId, project.id]);
 
   useEffect(() => {
@@ -452,8 +461,8 @@ export function WorkItemDetailCanvas({
           value: "",
           label:
             effectiveAssigneeDisplay?.kind === "delegated_worker"
-              ? `委派执行：${effectiveAssigneeDisplay.displayName}`
-              : "未指派（待认领）",
+              ? effectiveAssigneeDisplay.displayName
+              : "未指派",
         },
         currentMemberId: studio?.currentMemberId ?? null,
         currentUserId: studio?.user?.id ?? null,
@@ -522,6 +531,12 @@ export function WorkItemDetailCanvas({
         totalAdditions: 0,
         totalDeletions: 0,
         dedupedEvents: [],
+        taskArchetype: "lightweight" as const,
+        stageTrack: { archetype: "lightweight" as const, label: "轻量单点型", currentIndex: 0, nodes: [] },
+        effectiveProgress: 0,
+        decisions: [],
+        publishedDocs: [],
+        processRecords: [],
       };
     }
     const safeDetail: WorkItemDetail = detail ?? {
@@ -559,13 +574,81 @@ export function WorkItemDetailCanvas({
     workItems,
   ]);
 
-  const highlightedKind: TaskArtifactKind | null = useMemo(() => {
-    const ext = v3?.selectedWorkDetailSubTab;
-    if (ext === "report") return viewModel.artifactGroups.some((g) => g.kind === "qa_report") ? "qa_report" : "session_log";
-    if (ext === "plan") return "tech_spec";
-    if (ext === "execution") return "session_log";
-    return null;
-  }, [v3?.selectedWorkDetailSubTab, viewModel.artifactGroups]);
+  const nestedSubtasks = useMemo<TaskSubtaskNode[]>(() => {
+    const seen = new Set<string>(viewModel.subtasks.map((s) => s.id));
+    return viewModel.subtasks.map((node) => {
+      if (node.kind !== "work_item") return node;
+      const grandChildren = workItems
+        .filter(
+          (w) => w.parentItemId === node.id && !seen.has(w.id) && w.archivedAt == null,
+        )
+        .sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
+      if (grandChildren.length === 0) return node;
+      const childNodes: TaskSubtaskNode[] = grandChildren.map((gc) => {
+        seen.add(gc.id);
+        return {
+          id: gc.id,
+          kind: "work_item",
+          code: gc.number ? `WI-${gc.number}` : gc.id.slice(0, 8),
+          title: gc.title,
+          discipline:
+            gc.itemType === "design"
+              ? "策划"
+              : gc.itemType === "art"
+                ? "美术"
+                : gc.itemType === "qa"
+                  ? "QA"
+                  : gc.itemType === "bug"
+                    ? "缺陷"
+                    : "研发",
+          status: gc.status,
+          progress: gc.effectiveProgress ?? gc.progressPct ?? (gc.status === "done" ? 100 : 0),
+          assigneeName: gc.assigneeMemberId
+            ? resolveMemberDisplay(gc.assigneeMemberId, memberMap, {
+                preferredName: gc.assignee?.displayName,
+                fallbackLabel: "",
+                currentMemberId: studio?.currentMemberId ?? null,
+              }).displayName || null
+            : (gc.assignee?.displayName ?? null),
+          outputCount: (gc.reportCount ?? 0) + (gc.childCount ?? 0),
+          openTarget: {
+            kind: "work_item",
+            projectId: project.id,
+            itemId: gc.id,
+            title: gc.title,
+          },
+        };
+      });
+      return { ...node, children: [...(node.children ?? []), ...childNodes] };
+    });
+  }, [memberMap, project.id, studio?.currentMemberId, viewModel.subtasks, workItems]);
+
+  const artThumbnails = useMemo(
+    () =>
+      viewModel.artifactGroups
+        .find((g) => g.kind === "art_asset")
+        ?.items.filter((i) => Boolean(i.thumbnailUrl)) ?? [],
+    [viewModel.artifactGroups],
+  );
+
+  const visiblePublishedDocs = useMemo(
+    () =>
+      viewModel.publishedDocs.filter(
+        (d) =>
+          !/\.(?:png|jpe?g|webp|gif|svg|bmp|mp4|webm|mov|mp3|wav|ogg|m4a)(?:$|\?)/i.test(
+            d.docPath,
+          ),
+      ),
+    [viewModel.publishedDocs],
+  );
+
+  const parentItem = useMemo(
+    () =>
+      currentItem?.parentItemId
+        ? workItems.find((w) => w.id === currentItem.parentItemId) ?? null
+        : null,
+    [currentItem?.parentItemId, workItems],
+  );
 
   // Actions
   const handlePatch = useCallback(
@@ -573,6 +656,7 @@ export function WorkItemDetailCanvas({
       title?: string;
       descriptionMd?: string;
       priority?: WorkItemPriority;
+      taskArchetype?: TaskArchetype;
       startAt?: number | null;
       dueAt?: number | null;
       progressPct?: number;
@@ -687,22 +771,42 @@ export function WorkItemDetailCanvas({
     [answerText, detail?.item, loadDetail, notifyChanged, project.id],
   );
 
-  const handleDispatchTicket = useCallback(async () => {
-    if (!detail?.item || typeof api.dispatchTicketFromWorkItem !== "function") return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.dispatchTicketFromWorkItem(project.id, detail.item.id, {
-        mandate: detail.item.descriptionMd || detail.item.title,
-      });
+  const handleSectionChanged = useCallback(
+    async (opts?: { refreshDocs?: boolean }) => {
+      if (opts?.refreshDocs) {
+        invalidateKnowledgeListingCache(project.id);
+        bumpDocsDataVersion(project.id);
+      }
       notifyChanged();
       await loadDetail();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "派发执行失败");
-    } finally {
-      setBusy(false);
-    }
-  }, [detail?.item, loadDetail, notifyChanged, project.id]);
+    },
+    [loadDetail, notifyChanged, project.id],
+  );
+
+  const handleToggleChildWorkItemStatus = useCallback(
+    async (childId: string, nextDone: boolean) => {
+      const target =
+        detail?.childWorkItems?.find((w) => w.id === childId) ??
+        workItems.find((w) => w.id === childId);
+      if (!target) return;
+      setBusy(true);
+      setError(null);
+      try {
+        await api.transitionWorkItem(project.id, childId, {
+          expectedVersion: target.version,
+          toStatus: nextDone ? "done" : "in_progress",
+          lifecycleStage: nextDone ? "completed" : "executing",
+        });
+        notifyChanged();
+        await loadDetail();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "更新子任务状态失败");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [detail?.childWorkItems, loadDetail, notifyChanged, project.id, workItems],
+  );
 
   const handleRetryTicket = useCallback(
     async (ticket: TicketTelemetryLookupEntry) => {
@@ -913,10 +1017,39 @@ export function WorkItemDetailCanvas({
   const moreMenuItems: MenuItem[] = useMemo(
     () => [
       {
+        id: "add-decision",
+        label: "记录关键决策",
+        icon: "git-branch",
+        testId: "work-detail-menu-add-decision",
+        onSelect: () => setDecisionComposerOpen(true),
+      },
+      {
+        id: "link-doc",
+        label: "关联沉淀文档",
+        icon: "file-text",
+        testId: "work-detail-menu-link-doc",
+        onSelect: () => setDocLinkPickerOpen(true),
+      },
+      {
+        id: "add-checklist",
+        label: "添加检查项",
+        icon: "clipboard-check",
+        testId: "work-detail-menu-add-checklist",
+        onSelect: () => setShowAddChecklistExternal(true),
+      },
+      {
+        id: "bookmark",
+        label: isBookmarked ? "取消收藏" : "收藏工作项",
+        icon: "bookmark",
+        dividerBefore: true,
+        testId: "work-detail-bookmark-btn",
+        onSelect: () => toggleWorkItemBookmark(project.id, itemId),
+      },
+      {
         id: "copy-link",
-        label: "复制链接",
-        icon: "link",
-        testId: "work-detail-menu-copy-link",
+        label: copiedLink ? "已复制链接" : "复制分享链接",
+        icon: copiedLink ? "check" : "link",
+        testId: "work-detail-share-btn",
         onSelect: handleCopyLink,
       },
       {
@@ -962,7 +1095,19 @@ export function WorkItemDetailCanvas({
         },
       },
     ],
-    [detail?.item, handleCopyLink, handleOpenSummary, notifyChanged, onBackToBoard, project.id, v3, viewModel.consolidatedSummary?.canShowSummary],
+    [
+      copiedLink,
+      detail?.item,
+      handleCopyLink,
+      handleOpenSummary,
+      isBookmarked,
+      itemId,
+      notifyChanged,
+      onBackToBoard,
+      project.id,
+      v3,
+      viewModel.consolidatedSummary?.canShowSummary,
+    ],
   );
 
   const normalizedDescriptionMd = useMemo(
@@ -973,18 +1118,12 @@ export function WorkItemDetailCanvas({
   const outlineContentKey = [
     itemId,
     normalizedDescriptionMd.length,
-    viewModel.allArtifacts.length,
-    viewModel.subtasks.length,
+    viewModel.decisions.length,
+    viewModel.publishedDocs.length,
+    viewModel.processRecords.length,
+    nestedSubtasks.length,
     viewModel.dedupedEvents.length,
   ].join(":");
-
-  const reviewSubmitterName = currentItem?.reviewSubmittedByMemberId
-    ? resolveMemberDisplay(currentItem.reviewSubmittedByMemberId, memberMap, {
-        preferredName: currentItem.reviewSubmittedBy?.displayName,
-        fallbackLabel: "负责成员",
-        currentMemberId: studio?.currentMemberId ?? null,
-      }).displayName
-    : null;
 
   const commentsToRender = viewModel.dedupedEvents;
 
@@ -995,15 +1134,17 @@ export function WorkItemDetailCanvas({
     >
       <TaskDetailHeroHeader
         projectName={project.name}
-        showProjectContext={Boolean(v3?.isAllProjectsScope)}
         item={currentItem}
+        parentItem={parentItem}
+        onSelectParentItem={(pid) => v3?.setSelectedWorkItemId?.(pid)}
+        taskArchetype={viewModel.taskArchetype}
+        lifecycleStage={derivedLifecycle?.stage}
+        exceptionState={derivedLifecycle?.exception}
+        progress={viewModel.effectiveProgress}
         hideBackToBoard={hideBackToBoard}
         backLabel={backLabel}
         backTestId={backTestId}
         onBackToBoard={onBackToBoard}
-        isExecutingPulse={
-          derivedLifecycle?.stage === "executing" && derivedLifecycle.exception === "none"
-        }
         isReviewing={isPendingReview}
         hasSummaryEntry={Boolean(viewModel.consolidatedSummary?.canShowSummary)}
         onOpenSummary={handleOpenSummary}
@@ -1012,18 +1153,11 @@ export function WorkItemDetailCanvas({
         onPrimaryAction={primaryWorkflowAction.onClick}
         demotePrimaryCta={demotePrimaryCta}
         busy={busy}
-        isBookmarked={isBookmarked}
-        onToggleBookmark={() => toggleWorkItemBookmark(project.id, itemId)}
-        copiedLink={copiedLink}
-        onCopyLink={handleCopyLink}
         moreMenuOpen={moreMenuOpen}
         onToggleMoreMenu={() => setMoreMenuOpen((v) => !v)}
         onCloseMoreMenu={() => setMoreMenuOpen(false)}
         moreMenuItems={moreMenuItems}
         moreBtnRef={moreBtnRef}
-        showPropsToggle={Boolean(currentItem) && !rightDockOpen}
-        propsOpen={propsSheetOpen}
-        onToggleProps={() => setPropsSheetOpen((v) => !v)}
       />
 
       {/* Single inline review opinion bar (opened on demand via 退回修改 / ⋯ -> 审阅) */}
@@ -1071,14 +1205,14 @@ export function WorkItemDetailCanvas({
       {error ? (
         <div
           role="alert"
-          className="mx-auto mt-3 w-full max-w-[740px] rounded-[8px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[12px] text-[var(--destructive,var(--gs-danger))]"
+          className="mx-auto mt-3 w-full max-w-[800px] rounded-[8px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[12px] text-[var(--destructive,var(--gs-danger))]"
         >
           {error}
         </div>
       ) : null}
 
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        {/* Main single-column narrative canvas */}
+        {/* Main single-column narrative canvas (Layout A, max-width 800px) */}
         <div className="gs-task-narrative-col relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <div
             ref={docScrollRef}
@@ -1086,7 +1220,7 @@ export function WorkItemDetailCanvas({
           >
             <div
               ref={docContentRef}
-              className="gs-work-doc-content mx-auto flex w-full max-w-[740px] min-w-0 flex-col gap-6"
+              className="gs-work-doc-content mx-auto flex w-full max-w-[800px] min-w-0 flex-col gap-5"
             >
               {loading && !currentItem ? (
                 <div className="py-12 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
@@ -1103,20 +1237,71 @@ export function WorkItemDetailCanvas({
                 />
               ) : (
                 <>
-                  <TaskDetailHeroTitle
-                    item={currentItem}
-                    assigneeLabel={effectiveAssigneeDisplay?.displayName ?? "未指派"}
-                    updatedAtLabel={formatDateTimeShort(currentItem.updatedAt)}
-                    isReviewing={isPendingReview}
-                    reviewSubmitterName={reviewSubmitterName}
-                    reviewSubmittedAtLabel={
-                      currentItem.reviewSubmittedAt
-                        ? formatDateTimeShort(currentItem.reviewSubmittedAt)
-                        : null
-                    }
-                    disabled={busy || !detail?.item}
-                    onSaveTitle={(nextTitle) => handlePatch({ title: nextTitle })}
-                  />
+                  <div className="space-y-2.5">
+                    {viewModel.stageTrack.nodes.length > 0 ? (
+                      <nav
+                        data-testid="work-detail-stage-track"
+                        aria-label="任务阶段轨迹"
+                        className="flex flex-wrap items-center gap-1 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                      >
+                        {viewModel.stageTrack.nodes.map((node, idx) => (
+                          <span key={node.key} className="inline-flex items-center gap-1">
+                            <span
+                              className={
+                                node.state === "current"
+                                  ? "rounded-[4px] bg-[var(--surface-selected,var(--gs-surface-hover))] px-1.5 py-0.5 font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+                                  : node.state === "done"
+                                    ? "px-1 py-0.5 text-[var(--muted-foreground,var(--gs-text-secondary))]"
+                                    : "px-1 py-0.5"
+                              }
+                            >
+                              {node.label}
+                            </span>
+                            {idx < viewModel.stageTrack.nodes.length - 1 ? (
+                              <span aria-hidden="true">›</span>
+                            ) : null}
+                          </span>
+                        ))}
+                      </nav>
+                    ) : null}
+
+                    <TaskDetailHeroTitle
+                      item={currentItem}
+                      disabled={busy || !detail?.item}
+                      onSaveTitle={(nextTitle) => handlePatch({ title: nextTitle })}
+                    />
+
+                    <TaskInlinePropertiesBar
+                      item={currentItem}
+                      hasDetail={Boolean(detail?.item)}
+                      derivedLifecycle={derivedLifecycle}
+                      viewModel={viewModel}
+                      busy={busy}
+                      memberOptions={memberOptions}
+                      memberMap={memberMap}
+                      effectiveAssigneeDisplay={effectiveAssigneeDisplay}
+                      currentMemberId={studio?.currentMemberId ?? null}
+                      dependencies={detail?.dependencies ?? []}
+                      dependents={detail?.dependents ?? []}
+                      itemIndexById={itemIndexById}
+                      workItems={workItems}
+                      onStatusChange={(v) => {
+                        if (v === "reviewing") {
+                          void handleTransition("in_progress", undefined, "reviewing");
+                        } else if (v === "in_progress") {
+                          void handleTransition("in_progress", undefined, "executing");
+                        } else {
+                          void handleTransition(v as WorkItemStatus);
+                        }
+                      }}
+                      onPatch={(patch) => void handlePatch(patch)}
+                      onAssign={(memberId) => void handleAssign(memberId)}
+                      onOpenOriginThread={handleOpenOriginThread}
+                      onOpenWorkItemInCol4={(targetId) =>
+                        handleOpenTarget({ kind: "work_item", projectId: project.id, itemId: targetId })
+                      }
+                    />
+                  </div>
 
                   {/* Pending decision inline block */}
                   {hasNeedsYouCard && currentItem.needsYouPayload ? (
@@ -1275,22 +1460,31 @@ export function WorkItemDetailCanvas({
                     ) : null}
                   </section>
 
-                  {/* Block 2: Dynamic Artifacts & Consolidated Summary Entry */}
-                  <TaskArtifactsSection
-                    viewModel={viewModel}
+                  {/* Layer 2: Decisions (stays inside task, never pollutes Docs) */}
+                  <TaskDecisionsSection
+                    projectId={project.id}
+                    itemId={itemId}
+                    decisions={viewModel.decisions}
+                    processRecords={viewModel.processRecords}
+                    hasOriginThread={Boolean(currentItem.originThreadId)}
+                    composerOpen={decisionComposerOpen}
+                    onSetComposerOpen={setDecisionComposerOpen}
+                    busy={busy || !detail?.item}
                     onOpenTarget={handleOpenTarget}
-                    onOpenSummary={handleOpenSummary}
-                    highlightedKind={highlightedKind}
+                    onOpenOriginThread={handleOpenOriginThread}
+                    onChanged={handleSectionChanged}
                   />
 
-                  {/* Block 3: Subtasks & Execution Decomposition Tree */}
+                  {/* Layer 3: Subtasks C-position tree */}
                   <TaskSubtasksTreeSection
                     projectId={project.id}
-                    subtasks={viewModel.subtasks}
+                    subtasks={nestedSubtasks}
                     ticketLookup={ticketLookup}
                     checklists={detail?.checklists ?? []}
                     busy={busy || !detail?.item}
+                    showAddChecklistExternal={showAddChecklistExternal}
                     onSelectChildWorkItem={handleSelectChildWorkItem}
+                    onToggleChildWorkItemStatus={handleToggleChildWorkItemStatus}
                     onOpenTicketSession={(ticketId) =>
                       handleOpenTarget({
                         kind: "worker_session",
@@ -1299,7 +1493,6 @@ export function WorkItemDetailCanvas({
                       })
                     }
                     onRetryTicket={(t) => void handleRetryTicket(t)}
-                    onDispatchTicket={() => void handleDispatchTicket()}
                     onToggleChecklist={(clId, isDone) => {
                       void api
                         .updateWorkItemChecklist(project.id, itemId, clId, { isDone })
@@ -1327,14 +1520,34 @@ export function WorkItemDetailCanvas({
                     }}
                   />
 
-                  {/* Block 4: Single Deduplicated Comments & Activity Timeline */}
+                  {/* Layer 4: Published Docs (authoritative copy lives in Docs domain) */}
+                  <TaskPublishedDocsSection
+                    projectId={project.id}
+                    itemId={itemId}
+                    publishedDocs={visiblePublishedDocs}
+                    artThumbnails={artThumbnails}
+                    linkPickerOpen={docLinkPickerOpen}
+                    onSetLinkPickerOpen={setDocLinkPickerOpen}
+                    busy={busy || !detail?.item}
+                    onOpenTarget={handleOpenTarget}
+                    onChanged={handleSectionChanged}
+                  />
+
+                  {/* Layer 5: Task-local Process & Execution Records */}
+                  <TaskProcessRecordsSection
+                    processRecords={viewModel.processRecords}
+                    onOpenTarget={handleOpenTarget}
+                    onOpenSummary={handleOpenSummary}
+                  />
+
+                  {/* Layer 6: Single Deduplicated Activity & Comments Timeline */}
                   <section
                     data-testid="work-detail-activity-section"
                     className="gs-hairline-t space-y-3 pt-5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <h2 className="m-0 text-[12px] font-semibold text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        评论与动态
+                        动态与评论
                       </h2>
                       <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
                         {commentsToRender.length}
@@ -1436,87 +1649,7 @@ export function WorkItemDetailCanvas({
             />
           </Suspense>
         </div>
-
-        {/* Quiet right-edge Properties Inspector (automatically yields when auxiliary panel opens) */}
-        {currentItem && !rightDockOpen ? (
-          <TaskPropertiesInspector
-            item={currentItem}
-            hasDetail={Boolean(detail?.item)}
-            derivedLifecycle={derivedLifecycle}
-            busy={busy}
-            memberOptions={memberOptions}
-            memberMap={memberMap}
-            currentMemberId={studio?.currentMemberId ?? null}
-            dependencies={detail?.dependencies ?? []}
-            dependents={detail?.dependents ?? []}
-            itemIndexById={itemIndexById}
-            workItems={workItems}
-            viewModel={viewModel}
-            variant="aside"
-            onStatusChange={(v) => {
-              if (v === "reviewing") {
-                void handleTransition("in_progress", undefined, "reviewing");
-              } else if (v === "in_progress") {
-                void handleTransition("in_progress", undefined, "executing");
-              } else {
-                void handleTransition(v as WorkItemStatus);
-              }
-            }}
-            onPatch={(patch) => void handlePatch(patch)}
-            onAssign={(memberId) => void handleAssign(memberId)}
-            onOpenOriginThread={handleOpenOriginThread}
-            onOpenWorkItemInCol4={(targetId) =>
-              handleOpenTarget({ kind: "work_item", projectId: project.id, itemId: targetId })
-            }
-            onOpenTarget={handleOpenTarget}
-            onOpenSummary={handleOpenSummary}
-          />
-        ) : null}
       </div>
-
-      {/* Mobile / narrow viewport Properties Sheet */}
-      {currentItem && propsSheetOpen ? (
-        <TaskPropertiesInspector
-          item={currentItem}
-          hasDetail={Boolean(detail?.item)}
-          derivedLifecycle={derivedLifecycle}
-          busy={busy}
-          memberOptions={memberOptions}
-          memberMap={memberMap}
-          currentMemberId={studio?.currentMemberId ?? null}
-          dependencies={detail?.dependencies ?? []}
-          dependents={detail?.dependents ?? []}
-          itemIndexById={itemIndexById}
-          workItems={workItems}
-          viewModel={viewModel}
-          variant="sheet"
-          onCloseSheet={() => setPropsSheetOpen(false)}
-          onStatusChange={(v) => {
-            if (v === "reviewing") {
-              void handleTransition("in_progress", undefined, "reviewing");
-            } else if (v === "in_progress") {
-              void handleTransition("in_progress", undefined, "executing");
-            } else {
-              void handleTransition(v as WorkItemStatus);
-            }
-          }}
-          onPatch={(patch) => void handlePatch(patch)}
-          onAssign={(memberId) => void handleAssign(memberId)}
-          onOpenOriginThread={handleOpenOriginThread}
-          onOpenWorkItemInCol4={(targetId) => {
-            setPropsSheetOpen(false);
-            handleOpenTarget({ kind: "work_item", projectId: project.id, itemId: targetId });
-          }}
-          onOpenTarget={(target) => {
-            setPropsSheetOpen(false);
-            handleOpenTarget(target);
-          }}
-          onOpenSummary={() => {
-            setPropsSheetOpen(false);
-            handleOpenSummary();
-          }}
-        />
-      ) : null}
     </div>
   );
 }

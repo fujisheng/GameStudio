@@ -1,5 +1,6 @@
 import {
   compileReportAnnotationsForCoordinator,
+  normalizeDocPathKey,
   type ApplyProjectStandardizationBody,
   type ConvertReportAnnotationsInput,
   type ConvertReportAnnotationsResponse,
@@ -51,6 +52,7 @@ import {
   auditProjectStructure,
   rollbackProjectStandardization as rollbackWorkspaceStandardization,
 } from "../project-standardization-service.js";
+import { buildDocLinkedWorkItemsMap } from "../doc-work-item-links.js";
 import { ServiceError } from "../json-helpers.js";
 import {
   getProjectMetrics as computeProjectMetrics,
@@ -82,7 +84,15 @@ export function getProjectKnowledge(
       .all(projectId) as WorkerJobRow[]
   ).map(mapJobRow);
   const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
-  return scanProjectKnowledge(projectId, workspaceRoot, jobs, options);
+  const listing = scanProjectKnowledge(projectId, workspaceRoot, jobs, options);
+  const linkedMap = buildDocLinkedWorkItemsMap(ctx.db, projectId);
+  return {
+    ...listing,
+    items: listing.items.map((item) => ({
+      ...item,
+      linkedWorkItems: linkedMap.get(normalizeDocPathKey(item.path)) ?? [],
+    })),
+  };
 }
 
 export function getProjectKnowledgeFile(
@@ -103,7 +113,15 @@ export function getProjectKnowledgeFile(
       project.engineType,
     );
   }
-  return readKnowledgeTextFile(projectId, workspaceRoot, relPath);
+  const result = readKnowledgeTextFile(projectId, workspaceRoot, relPath);
+  const linkedMap = buildDocLinkedWorkItemsMap(ctx.db, projectId);
+  return {
+    ...result,
+    item: {
+      ...result.item,
+      linkedWorkItems: linkedMap.get(normalizeDocPathKey(result.item.path)) ?? [],
+    },
+  };
 }
 
 export function getProjectKnowledgeRawFile(

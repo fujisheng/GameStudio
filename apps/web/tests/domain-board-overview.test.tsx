@@ -483,7 +483,8 @@ describe("[ui-v3-board-views]", () => {
       expect(screen.getByText("3 子单")).toBeTruthy();
       expect(container.querySelector(".gs-bl-phase-tag")?.textContent).toContain("M2 核心战斗闭环");
       expect(container.querySelector(".gs-dot-success")).toBeNull();
-      expect(container.querySelector('svg[data-studio-icon="check-circle"]')).not.toBeNull();
+      expect(container.querySelector('svg[data-status-ring-kind="done"]')).not.toBeNull();
+      expect(container.querySelectorAll('svg[data-status-ring-kind="done"] path')).toHaveLength(0);
       expect(screen.getByTestId("search-highlight").textContent).toBe("Boss");
       fireEvent.click(screen.getByTestId("board-list-row-w-1"));
       expect(onOpen).toHaveBeenCalledWith("w-1");

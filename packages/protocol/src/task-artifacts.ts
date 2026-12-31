@@ -1,6 +1,12 @@
 import { z } from "zod";
 import type { TaskReportDiffFilesResponse } from "./task-reports.js";
 import type {
+  TaskArchetype,
+  TaskDecisionRecord,
+  TaskLifecycleStage,
+  TaskPublishedDocLink,
+  TaskPublishedDocRole,
+  TaskPublishedDocSource,
   WorkItem,
   WorkItemDetail,
   WorkItemEvent,
@@ -147,6 +153,46 @@ export interface ConsolidatedAcceptanceSummary {
   canShowSummary: boolean;
 }
 
+export const TASK_ARCHETYPE_LABELS: Readonly<Record<TaskArchetype, string>> = {
+  discovery: "探索决策型",
+  epic: "综合大需求",
+  implementation: "专项实施型",
+  lightweight: "轻量单点型",
+};
+
+export interface TaskStageTrackNode {
+  key: string;
+  label: string;
+  state: "done" | "current" | "upcoming";
+}
+
+export interface TaskStageTrack {
+  archetype: TaskArchetype;
+  label: string;
+  currentIndex: number;
+  nodes: TaskStageTrackNode[];
+}
+
+export type TaskProcessRecordKind =
+  | "summary"
+  | "explore_plan"
+  | "task_report"
+  | "ticket"
+  | "external_url";
+
+export interface TaskProcessRecord {
+  id: string;
+  kind: TaskProcessRecordKind;
+  kindLabel: string;
+  title: string;
+  subtitle: string | null;
+  status: string;
+  updatedAt: number | null;
+  staysInTask: true;
+  openTarget: TaskArtifactOpenTarget;
+  fileStats?: TaskArtifactFileStats | null;
+}
+
 export interface TaskDetailViewModel {
   isLightweightTask: boolean;
   artifactGroups: TaskArtifactGroup[];
@@ -157,6 +203,12 @@ export interface TaskDetailViewModel {
   totalAdditions: number;
   totalDeletions: number;
   dedupedEvents: WorkItemEvent[];
+  taskArchetype: TaskArchetype;
+  stageTrack: TaskStageTrack;
+  effectiveProgress: number;
+  decisions: TaskDecisionRecord[];
+  publishedDocs: TaskPublishedDocLink[];
+  processRecords: TaskProcessRecord[];
 }
 
 export interface BuildTaskArtifactViewModelInput {
@@ -181,8 +233,284 @@ const RAW_PROMPT_LINE_RE =
 
 const PROMPT_HEADER_TAG_RE = /【(?:制作人原话|制作人补充原话|总控调度理解|总控调度备注|系统指令)】\s*/g;
 
+const ROOT_CANONICAL_DOC_FILES = new Set([
+  "readme.md",
+  "agents.md",
+  "design.md",
+  "project_overview.md",
+]);
+
 function normalizePathKey(raw: string): string {
   return raw.trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+}
+
+export function normalizeDocPathKey(rawPath: string): string {
+  return normalizePathKey(rawPath);
+}
+
+/**
+ * 判定路径是否属于项目文档域的正式沉淀文档（排除过程报告、附件、外链与越界路径）。
+ */
+export function isFormalPublishedDocPath(rawPath: string): boolean {
+  const cleaned = rawPath.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!cleaned) return false;
+  if (/^https?:\/\//i.test(cleaned)) return false;
+  if (cleaned.includes("..")) return false;
+  const lower = cleaned.toLowerCase();
+  if (ROOT_CANONICAL_DOC_FILES.has(lower)) return true;
+  if (!lower.startsWith("docs/")) return false;
+  if (
+    lower.startsWith("docs/reports/") ||
+    lower.startsWith("docs/task-reports/") ||
+    lower.startsWith("docs/process/")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function classifyPublishedDocCategory(
+  docPath: string,
+  fallback?: string | null,
+): "design" | "tech" | "art" | "qa" | "general" {
+  const fb = (fallback ?? "").trim().toLowerCase();
+  if (fb === "design" || fb === "tech" || fb === "art" || fb === "qa" || fb === "general") {
+    return fb;
+  }
+  if (fb === "architecture" || fb === "standards") return "tech";
+  const lower = normalizePathKey(docPath);
+  if (lower.startsWith("docs/design/") || lower.includes("/design/") || /(?:^|\/)gdd|design\.md$/i.test(lower)) {
+    return "design";
+  }
+  if (lower.startsWith("docs/art/") || lower.includes("/art/")) {
+    return "art";
+  }
+  if (lower.startsWith("docs/qa/") || lower.includes("/qa/")) {
+    return "qa";
+  }
+  if (lower.startsWith("docs/tech/") || lower.includes("/tech/")) {
+    return "tech";
+  }
+  return "general";
+}
+
+export function inferPublishedDocRole(
+  docPath: string,
+  category?: string | null,
+  explicitRole?: string | null,
+): TaskPublishedDocRole {
+  const exp = (explicitRole ?? "").trim().toLowerCase();
+  if (
+    exp === "gdd" ||
+    exp === "tech_spec" ||
+    exp === "art_spec" ||
+    exp === "qa_report" ||
+    exp === "conclusion" ||
+    exp === "reference"
+  ) {
+    return exp;
+  }
+  const lower = normalizePathKey(docPath);
+  if (lower.includes("decision-") || lower.includes("conclusion") || lower.includes("direction")) {
+    return "conclusion";
+  }
+  const cat = classifyPublishedDocCategory(docPath, category);
+  if (cat === "design") return "gdd";
+  if (cat === "tech") return "tech_spec";
+  if (cat === "art") return "art_spec";
+  if (cat === "qa") return "qa_report";
+  return "reference";
+}
+
+export interface InferTaskArchetypeInput {
+  explicitArchetype?: TaskArchetype | null;
+  itemType?: string | null;
+  subtaskCount?: number;
+  ticketCount?: number;
+  decisionCount?: number;
+  publishedDocCount?: number;
+  explorePlanCount?: number;
+  distinctDisciplineCount?: number;
+}
+
+export function inferTaskArchetype(input: InferTaskArchetypeInput): TaskArchetype {
+  if (input.explicitArchetype) return input.explicitArchetype;
+  const itemType = (input.itemType ?? "").trim().toLowerCase();
+  const subtasks = Math.max(0, input.subtaskCount ?? 0);
+  const tickets = Math.max(0, input.ticketCount ?? 0);
+  const decisions = Math.max(0, input.decisionCount ?? 0);
+  const docs = Math.max(0, input.publishedDocCount ?? 0);
+  const plans = Math.max(0, input.explorePlanCount ?? 0);
+  const disciplines = Math.max(0, input.distinctDisciplineCount ?? 0);
+
+  if (
+    itemType === "decision" ||
+    (decisions > 0 && subtasks === 0 && tickets === 0 && itemType !== "epic") ||
+    (plans > 0 && subtasks === 0 && tickets === 0 && itemType !== "epic")
+  ) {
+    return "discovery";
+  }
+  if (
+    itemType === "epic" ||
+    itemType === "milestone" ||
+    (subtasks >= 2 && (docs >= 2 || disciplines >= 2)) ||
+    docs >= 3
+  ) {
+    return "epic";
+  }
+  if (
+    subtasks > 0 ||
+    tickets >= 2 ||
+    decisions > 0 ||
+    docs >= 1 ||
+    plans > 0 ||
+    itemType === "feature"
+  ) {
+    return "implementation";
+  }
+  return "lightweight";
+}
+
+export function buildTaskStageTrack(input: {
+  archetype: TaskArchetype;
+  status?: string | null;
+  lifecycleStage?: TaskLifecycleStage | string | null;
+  decisionCount?: number;
+  decidedCount?: number;
+  publishedDocCount?: number;
+  subtaskCount?: number;
+}): TaskStageTrack {
+  const { archetype } = input;
+  const label = TASK_ARCHETYPE_LABELS[archetype];
+  if (archetype === "lightweight") {
+    return { archetype, label, currentIndex: 0, nodes: [] };
+  }
+
+  const stageLabels: ReadonlyArray<string> =
+    archetype === "discovery"
+      ? ["问题定义", "方案讨论与对比", "拍板定案", "沉淀结论文档"]
+      : archetype === "epic"
+        ? ["讨论立项", "方案设计", "拆解实施", "验收交付"]
+        : ["方案确认", "编码实施", "门禁回归"];
+
+  const status = (input.status ?? "").trim().toLowerCase();
+  const stage = (input.lifecycleStage ?? "").trim().toLowerCase();
+  const isDone = status === "done" || status === "completed" || stage === "completed";
+  let currentIndex = 0;
+
+  if (isDone) {
+    currentIndex = stageLabels.length - 1;
+  } else if (archetype === "discovery") {
+    if ((input.publishedDocCount ?? 0) > 0) currentIndex = 3;
+    else if ((input.decidedCount ?? 0) > 0) currentIndex = 2;
+    else if ((input.decisionCount ?? 0) > 0 || status === "in_progress" || status === "discussing" || stage === "planning") currentIndex = 1;
+    else currentIndex = 0;
+  } else if (archetype === "epic") {
+    if (stage === "reviewing" || status === "in_review") currentIndex = 3;
+    else if (stage === "executing" || status === "in_progress" || (input.subtaskCount ?? 0) > 0) currentIndex = 2;
+    else if (stage === "planning" || (input.publishedDocCount ?? 0) > 0) currentIndex = 1;
+    else currentIndex = 0;
+  } else {
+    if (stage === "reviewing" || status === "in_review") currentIndex = 2;
+    else if (stage === "executing" || status === "in_progress" || (input.subtaskCount ?? 0) > 0) currentIndex = 1;
+    else currentIndex = 0;
+  }
+
+  return {
+    archetype,
+    label,
+    currentIndex,
+    nodes: stageLabels.map((nodeLabel, idx) => ({
+      key: `${archetype}-${idx}`,
+      label: nodeLabel,
+      state: isDone || idx < currentIndex ? "done" : idx === currentIndex ? "current" : "upcoming",
+    })),
+  };
+}
+
+export interface ComputeEffectiveTaskProgressInput {
+  status?: string | null;
+  lifecycleStage?: TaskLifecycleStage | string | null;
+  progressPct?: number | null;
+  totalSubtasks?: number;
+  doneSubtasks?: number;
+  totalTickets?: number;
+  doneTickets?: number;
+  checklistTotal?: number;
+  checklistDone?: number;
+  totalDecisions?: number;
+  decidedCount?: number;
+}
+
+function clampProgressPct(value: number | null | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+/**
+ * 统一动态任务真实进度计算纯函数（0..100）。
+ * 优先使用真实子任务/关联工单比例，其次检查清单/关键决策比例，再回退显式 progressPct。
+ */
+export function computeEffectiveTaskProgress(
+  input: ComputeEffectiveTaskProgressInput,
+): number {
+  const status = (input.status ?? "").trim().toLowerCase();
+  const stage = (input.lifecycleStage ?? "").trim().toLowerCase();
+
+  if (status === "done" || status === "completed" || status === "merged") {
+    return 100;
+  }
+  if (status === "canceled" || status === "cancelled" || status === "stopped") {
+    return 0;
+  }
+
+  const explicit = clampProgressPct(input.progressPct);
+  const subTotal = Math.max(0, input.totalSubtasks ?? 0) + Math.max(0, input.totalTickets ?? 0);
+  const subDone = Math.max(0, input.doneSubtasks ?? 0) + Math.max(0, input.doneTickets ?? 0);
+  const clTotal = Math.max(0, input.checklistTotal ?? 0);
+  const clDone = Math.max(0, input.checklistDone ?? 0);
+  const decTotal = Math.max(0, input.totalDecisions ?? 0);
+  const decDone = Math.max(0, input.decidedCount ?? 0);
+
+  if (status === "reviewing" || status === "in_review" || stage === "reviewing") {
+    if (subTotal > 0) return clampProgressPct((subDone / subTotal) * 100);
+    if (clTotal > 0) return clampProgressPct((clDone / clTotal) * 100);
+    return explicit > 0 ? explicit : 90;
+  }
+
+  if (
+    status === "in_progress" ||
+    status === "discussing" ||
+    status === "running" ||
+    status === "starting" ||
+    status === "executing" ||
+    status === "needs_you" ||
+    status === "blocked" ||
+    status === "waiting"
+  ) {
+    if (subTotal > 0) {
+      const ratio = clampProgressPct((subDone / subTotal) * 100);
+      return ratio === 0 && explicit > 0 ? explicit : ratio;
+    }
+    if (clTotal > 0) {
+      const ratio = clampProgressPct((clDone / clTotal) * 100);
+      return ratio === 0 && explicit > 0 ? explicit : ratio;
+    }
+    if (decTotal > 0) {
+      const ratio = clampProgressPct((decDone / decTotal) * 100);
+      return ratio === 0 && explicit > 0 ? explicit : ratio;
+    }
+    return explicit;
+  }
+
+  // planned / backlog / todo
+  if (subTotal > 0 && subDone > 0) {
+    return clampProgressPct((subDone / subTotal) * 100);
+  }
+  if (clTotal > 0 && clDone > 0) {
+    return clampProgressPct((clDone / clTotal) * 100);
+  }
+  return explicit;
 }
 
 function basenameOfPath(raw: string): string {
@@ -894,6 +1222,211 @@ export function buildTaskArtifactViewModel(
     };
   }
 
+  // Build strictly separated publishedDocs (formal docs/ only) and processRecords (staysInTask: true)
+  const publishedDocsByKey = new Map<string, TaskPublishedDocLink>();
+  const registerPublishedDoc = (entry: {
+    docPath: string;
+    title?: string | null;
+    category?: string | null;
+    role?: string | null;
+    updatedAt?: number | null;
+    source: TaskPublishedDocSource;
+  }) => {
+    const cleanPath = entry.docPath.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!isFormalPublishedDocPath(cleanPath)) return;
+    const key = normalizePathKey(cleanPath);
+    if (!key || publishedDocsByKey.has(key)) return;
+    const category = classifyPublishedDocCategory(cleanPath, entry.category);
+    const role = inferPublishedDocRole(cleanPath, category, entry.role);
+    publishedDocsByKey.set(key, {
+      docPath: cleanPath,
+      title: (entry.title && entry.title.trim()) || basenameOfPath(cleanPath),
+      category,
+      role,
+      updatedAt: entry.updatedAt ?? null,
+      source: entry.source,
+    });
+  };
+
+  for (const pd of detail.publishedDocs ?? []) {
+    registerPublishedDoc(pd);
+  }
+  for (const ld of detail.linkedDocs ?? []) {
+    registerPublishedDoc({
+      docPath: ld.path,
+      title: ld.title,
+      category: ld.category,
+      updatedAt: ld.updatedAt ?? null,
+      source: "explicit",
+    });
+  }
+  for (const link of detail.links ?? []) {
+    if (link.kind === "artifact" && link.ref.trim()) {
+      const meta = (link.meta ?? {}) as Record<string, unknown>;
+      registerPublishedDoc({
+        docPath: link.ref,
+        title: typeof meta.title === "string" ? meta.title : undefined,
+        category: typeof meta.category === "string" ? meta.category : null,
+        role: typeof meta.role === "string" ? meta.role : null,
+        updatedAt: link.createdAt,
+        source: "artifact_link",
+      });
+    }
+  }
+  for (const rep of detail.linkedReports ?? []) {
+    for (const wd of rep.wikiDocsUpdated ?? []) {
+      registerPublishedDoc({
+        docPath: wd.path,
+        title: wd.title,
+        updatedAt: rep.updatedAt,
+        source: "report",
+      });
+    }
+  }
+  const publishedDocs = Array.from(publishedDocsByKey.values());
+
+  const processRecords: TaskProcessRecord[] = [];
+  if (consolidatedSummary?.canShowSummary) {
+    processRecords.push({
+      id: `summary:${detail.item.id}`,
+      kind: "summary",
+      kindLabel: "汇总验收",
+      title: `${detail.item.title} 汇总验收（纯引用）`,
+      subtitle: consolidatedSummary.verdictHeadline,
+      status: consolidatedSummary.verdictStatus,
+      updatedAt: detail.item.updatedAt,
+      staysInTask: true,
+      openTarget: {
+        kind: "task_summary",
+        projectId,
+        itemId: detail.item.id,
+        title: detail.item.title,
+      },
+    });
+  }
+  for (const plan of detail.linkedExplorePlans ?? []) {
+    processRecords.push({
+      id: `plan:${plan.id}`,
+      kind: "explore_plan",
+      kindLabel: "讨论方案",
+      title: plan.title,
+      subtitle: sanitizeTaskArtifactSummary(plan.summary) || null,
+      status: plan.status,
+      updatedAt: plan.updatedAt ?? plan.createdAt ?? null,
+      staysInTask: true,
+      openTarget: {
+        kind: "creative_plan",
+        projectId,
+        planId: plan.id,
+        title: plan.title,
+      },
+    });
+  }
+  for (const rep of detail.linkedReports ?? []) {
+    processRecords.push({
+      id: `report:${rep.taskId}`,
+      kind: "task_report",
+      kindLabel: "交付报告",
+      title: rep.title,
+      subtitle: sanitizeTaskArtifactSummary(rep.executiveSummary) || null,
+      status: rep.qaVerdict || rep.gateStatus || rep.status || "done",
+      updatedAt: rep.updatedAt ?? rep.createdAt ?? null,
+      staysInTask: true,
+      openTarget: {
+        kind: "task_report",
+        projectId,
+        taskId: rep.taskId,
+        title: rep.title,
+      },
+      fileStats: diffStats.byTaskId.get(rep.taskId) ?? null,
+    });
+  }
+  for (const t of detail.linkedTickets ?? []) {
+    if (seenReportIds.has(t.id)) continue;
+    processRecords.push({
+      id: `ticket:${t.id}`,
+      kind: "ticket",
+      kindLabel: "执行记录",
+      title: t.title,
+      subtitle: t.roleLabel ? `${t.roleLabel} · ${formatStatusLabelShort(t.ticketStatus ?? t.status)}` : formatStatusLabelShort(t.ticketStatus ?? t.status),
+      status: t.ticketStatus ?? t.status,
+      updatedAt: t.updatedAt ?? null,
+      staysInTask: true,
+      openTarget: {
+        kind: "worker_session",
+        projectId,
+        jobId: t.id,
+        title: t.title,
+      },
+      fileStats: diffStats.byTaskId.get(t.id) ?? null,
+    });
+  }
+  for (const link of detail.links ?? []) {
+    if (link.kind === "url" && /^https?:\/\//i.test(link.ref.trim())) {
+      const meta = (link.meta ?? {}) as Record<string, unknown>;
+      const title = typeof meta.title === "string" && meta.title.trim() ? meta.title.trim() : link.ref;
+      processRecords.push({
+        id: `url:${link.id}`,
+        kind: "external_url",
+        kindLabel: "外部链接",
+        title,
+        subtitle: link.ref,
+        status: "done",
+        updatedAt: link.createdAt,
+        staysInTask: true,
+        openTarget: { kind: "external_url", url: link.ref, title },
+      });
+    }
+  }
+
+  const decisions = detail.decisions ?? [];
+  const childWorkItemNodes = subtasks.filter((s) => s.kind === "work_item");
+  const ticketNodes = subtasks.filter((s) => s.kind === "ticket");
+  const distinctDisciplineCount = new Set(
+    subtasks.map((s) => s.discipline).filter(Boolean),
+  ).size;
+  const taskArchetype = inferTaskArchetype({
+    explicitArchetype: detail.taskArchetype ?? detail.item.taskArchetype ?? null,
+    itemType: detail.item.itemType,
+    subtaskCount: childWorkItemNodes.length,
+    ticketCount: ticketNodes.length,
+    decisionCount: decisions.length,
+    publishedDocCount: publishedDocs.length,
+    explorePlanCount: (detail.linkedExplorePlans ?? []).length,
+    distinctDisciplineCount,
+  });
+  const decidedCount = decisions.filter((d) => d.status === "decided").length;
+  const stageTrack = buildTaskStageTrack({
+    archetype: taskArchetype,
+    status: detail.item.status,
+    lifecycleStage: detail.item.lifecycleStage,
+    decisionCount: decisions.length,
+    decidedCount,
+    publishedDocCount: publishedDocs.length,
+    subtaskCount: subtasks.length,
+  });
+  const doneChildItems = childWorkItemNodes.filter((s) =>
+    isTerminalDoneStatus(s.status),
+  ).length;
+  const doneTicketItems = ticketNodes.filter((s) =>
+    isTerminalDoneStatus(s.ticketStatus ?? s.status),
+  ).length;
+  const checklists = detail.checklists ?? [];
+  const checklistDoneCount = checklists.filter((c) => c.isDone).length;
+  const effectiveProgress = computeEffectiveTaskProgress({
+    status: detail.item.status,
+    lifecycleStage: detail.item.lifecycleStage,
+    progressPct: detail.item.progressPct,
+    totalSubtasks: childWorkItemNodes.length,
+    doneSubtasks: doneChildItems,
+    totalTickets: ticketNodes.length,
+    doneTickets: doneTicketItems,
+    checklistTotal: checklists.length,
+    checklistDone: checklistDoneCount,
+    totalDecisions: decisions.length,
+    decidedCount,
+  });
+
   return {
     isLightweightTask,
     artifactGroups,
@@ -904,5 +1437,11 @@ export function buildTaskArtifactViewModel(
     totalAdditions: diffStats.additions,
     totalDeletions: diffStats.deletions,
     dedupedEvents,
+    taskArchetype,
+    stageTrack,
+    effectiveProgress,
+    decisions,
+    publishedDocs,
+    processRecords,
   };
 }

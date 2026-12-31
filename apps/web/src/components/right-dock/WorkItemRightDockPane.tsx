@@ -28,6 +28,7 @@ import { MemberMicroBadge } from "../board/WorkItemCard";
 import { StudioIcon } from "../icons";
 import { Button } from "../ui/Button";
 import { StatusDot } from "../ui/StatusDot";
+import { TaskStatusRingIcon } from "../v3/shared/TaskStatusRingIcon";
 import { StudioSelect } from "../ui/StudioSelect";
 import { useRegisterRightDockShell } from "./RightDockShellBridge";
 
@@ -557,8 +558,16 @@ export function WorkItemDetailBody({
       {/* Header */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-            {formatWorkItemKey(item)} · {ITEM_TYPE_LABELS[item.itemType] ?? item.itemType} · {item.priority.toUpperCase()}
+          <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+            <TaskStatusRingIcon
+              status={item.status}
+              lifecycleStage={item.lifecycleStage}
+              progress={viewModel?.effectiveProgress ?? item.effectiveProgress ?? item.progressPct}
+              size={14}
+            />
+            <span>
+              {formatWorkItemKey(item)} · {ITEM_TYPE_LABELS[item.itemType] ?? item.itemType} · {item.priority.toUpperCase()}
+            </span>
           </span>
           <div className="flex items-center gap-1">
             {layout === "dock" && onOpenInMain ? (

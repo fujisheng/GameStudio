@@ -6,6 +6,7 @@ import {
   AnswerWorkItemInputSchema,
   ClaimWorkItemInputSchema,
   ConvertSessionToWorkItemInputSchema,
+  CreateTaskDecisionInputSchema,
   CreateWorkItemChecklistInputSchema,
   CreateWorkItemInputSchema,
   ExecutionTelemetrySchema,
@@ -14,9 +15,14 @@ import {
   OrgSubmitWorkItemForReviewInputSchema,
   SchedulingErrorCategorySchema,
   SessionPurposeSchema,
+  TaskDecisionRecordSchema,
+  TaskLifecycleStageSchema,
+  TaskPublishedDocLinkSchema,
   TransitionWorkItemInputSchema,
+  UpdateTaskDecisionInputSchema,
   UpdateWorkItemChecklistInputSchema,
   UpdateWorkItemInputSchema,
+  UpsertWorkItemDocLinkInputSchema,
   WorkItemChecklistItemSchema,
   WorkItemDependencySchema,
   WorkItemEventSchema,
@@ -32,13 +38,19 @@ import {
   WorkItemSessionStatsSchema,
   WorkItemTraceSummarySchema,
   deriveTaskLifecycleStage,
+  classifyPublishedDocCategory,
+  computeEffectiveTaskProgress,
   detectWorkItemDependencyCycle,
   evaluateWorkItemHealth,
+  inferPublishedDocRole,
   inferSessionPurposeFromDispatch,
+  inferTaskArchetype,
   isActiveLinkedTicketStatus,
   isActivelyExecutingPhase,
   isBotMemberKind,
+  isFormalPublishedDocPath,
   mapLegacyWorkspaceMode,
+  normalizeDocPathKey,
   normalizeTaskReportType,
   redactSensitiveText,
   rollupWorkItemProgress,
@@ -53,7 +65,13 @@ import {
   type LinkSessionToWorkItemInput,
   type OrgMemberSummary,
   type SessionPurpose,
+  type TaskArchetype,
+  type TaskDecisionOption,
+  type TaskDecisionRecord,
   type TaskLifecycleStage,
+  type TaskPublishedDocLink,
+  type TaskPublishedDocRole,
+  type TaskPublishedDocSource,
   type TaskReportDiffFilesResponse,
   type TransitionWorkItemInput,
   type WorkItem,
@@ -137,6 +155,7 @@ interface WorkItemRow {
   review_policy?: string | null;
   review_submitted_at?: number | null;
   review_submitted_by_member_id?: string | null;
+  task_archetype?: TaskArchetype | null;
   version: number;
   archived_at: number | null;
   archived_reason: string | null;
@@ -563,11 +582,58 @@ export class WorkItemService {
 
     const childRows = this.db
       .prepare(
-        `SELECT parent_item_id, COUNT(*) AS cnt FROM work_items
+        `SELECT parent_item_id,
+                COUNT(*) AS cnt,
+                SUM(CASE WHEN status IN ('done', 'canceled') THEN 1 ELSE 0 END) AS done_cnt
+         FROM work_items
          WHERE parent_item_id IN (${placeholders}) AND archived_at IS NULL GROUP BY parent_item_id`,
       )
-      .all(...itemIds) as Array<{ parent_item_id: string; cnt: number }>;
+      .all(...itemIds) as Array<{ parent_item_id: string; cnt: number; done_cnt: number }>;
     const childCounts = new Map(childRows.map((c) => [c.parent_item_id, c.cnt]));
+    const childDoneCounts = new Map(childRows.map((c) => [c.parent_item_id, c.done_cnt ?? 0]));
+
+    const decisionStatsByItem = new Map<string, { total: number; decided: number }>();
+    try {
+      const dRows = this.db
+        .prepare(
+          `SELECT work_item_id,
+                  COUNT(*) AS total,
+                  SUM(CASE WHEN status = 'decided' THEN 1 ELSE 0 END) AS decided
+           FROM work_item_decisions
+           WHERE project_id = ? AND work_item_id IN (${placeholders})
+           GROUP BY work_item_id`,
+        )
+        .all(projectId, ...itemIds) as Array<{
+        work_item_id: string;
+        total: number;
+        decided: number;
+      }>;
+      for (const dr of dRows) {
+        decisionStatsByItem.set(dr.work_item_id, {
+          total: dr.total ?? 0,
+          decided: dr.decided ?? 0,
+        });
+      }
+    } catch {
+      // ignore pre-057 stripped schemas
+    }
+
+    const publishedDocCountsByItem = new Map<string, number>();
+    try {
+      const dlRows = this.db
+        .prepare(
+          `SELECT work_item_id, COUNT(*) AS cnt
+           FROM work_item_doc_links
+           WHERE project_id = ? AND work_item_id IN (${placeholders})
+           GROUP BY work_item_id`,
+        )
+        .all(projectId, ...itemIds) as Array<{ work_item_id: string; cnt: number }>;
+      for (const dlr of dlRows) {
+        publishedDocCountsByItem.set(dlr.work_item_id, dlr.cnt ?? 0);
+      }
+    } catch {
+      // ignore pre-057 stripped schemas
+    }
 
     // Batch 1: work_item_links for task_report and explore_plan
     const reportIdsByItem = new Map<string, Set<string>>();
@@ -906,6 +972,35 @@ export class WorkItemService {
           : null,
         sessionStats,
         isPendingReview,
+        taskArchetype: inferTaskArchetype({
+          explicitArchetype: row.task_archetype ?? null,
+          itemType: row.item_type,
+          subtaskCount: childCounts.get(row.id) ?? 0,
+          ticketCount: linkedTickets.length,
+          decisionCount: decisionStatsByItem.get(row.id)?.total ?? 0,
+          publishedDocCount: publishedDocCountsByItem.get(row.id) ?? 0,
+          explorePlanCount: explorePlanIds.length,
+        }),
+        effectiveProgress: computeEffectiveTaskProgress({
+          status: row.status,
+          lifecycleStage: derivedLifecycle.stage,
+          progressPct: row.progress_pct,
+          totalSubtasks: childCounts.get(row.id) ?? 0,
+          doneSubtasks: childDoneCounts.get(row.id) ?? 0,
+          totalTickets: linkedTickets.length,
+          doneTickets: linkedTickets.filter((t) =>
+            ["done", "merged", "canceled", "stopped"].includes(
+              String(t.ticketStatus ?? t.status).toLowerCase(),
+            ),
+          ).length,
+          checklistTotal: cl?.total ?? 0,
+          checklistDone: cl?.done ?? 0,
+          totalDecisions: decisionStatsByItem.get(row.id)?.total ?? 0,
+          decidedCount: decisionStatsByItem.get(row.id)?.decided ?? 0,
+        }),
+        decisionCount: decisionStatsByItem.get(row.id)?.total ?? 0,
+        publishedDocCount: publishedDocCountsByItem.get(row.id) ?? 0,
+        childDoneCount: childDoneCounts.get(row.id) ?? 0,
       };
       return WorkItemSchema.parse(itemBase);
     });
@@ -1878,6 +1973,97 @@ export class WorkItemService {
       }
     }
 
+    const decisions = this.listWorkItemDecisions(projectId, itemId);
+    const publishedDocsByKey = new Map<string, TaskPublishedDocLink>();
+    const addPublishedDoc = (doc: TaskPublishedDocLink) => {
+      if (!isFormalPublishedDocPath(doc.docPath)) return;
+      const norm = normalizeDocPathKey(doc.docPath);
+      if (!norm || publishedDocsByKey.has(norm)) return;
+      publishedDocsByKey.set(norm, TaskPublishedDocLinkSchema.parse(doc));
+    };
+
+    try {
+      const dlRows = this.db
+        .prepare(
+          `SELECT doc_path, title, category, role, source, updated_at
+           FROM work_item_doc_links
+           WHERE project_id = ? AND work_item_id = ?
+           ORDER BY updated_at DESC`,
+        )
+        .all(projectId, itemId) as Array<{
+        doc_path: string;
+        title: string;
+        category: string;
+        role: string;
+        source: string;
+        updated_at: number;
+      }>;
+      for (const dl of dlRows) {
+        const cleanPath = dl.doc_path.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+        const fallbackTitle = cleanPath.split("/").pop() || cleanPath;
+        addPublishedDoc({
+          docPath: cleanPath,
+          title: dl.title.trim() || fallbackTitle,
+          category: classifyPublishedDocCategory(cleanPath, dl.category),
+          role: inferPublishedDocRole(cleanPath, dl.category, dl.role),
+          updatedAt: dl.updated_at,
+          source: (["explicit", "report", "artifact_link", "promoted_decision"].includes(dl.source)
+            ? dl.source
+            : "explicit") as TaskPublishedDocSource,
+        });
+      }
+    } catch {
+      // ignore pre-057 stripped schemas
+    }
+
+    for (const ld of linkedDocs) {
+      if (!isFormalPublishedDocPath(ld.path)) continue;
+      const cleanPath = ld.path.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+      const category = classifyPublishedDocCategory(cleanPath, ld.category);
+      addPublishedDoc({
+        docPath: cleanPath,
+        title: (ld.title && ld.title.trim()) || cleanPath.split("/").pop() || cleanPath,
+        category,
+        role: inferPublishedDocRole(cleanPath, category),
+        updatedAt: ld.updatedAt ?? item.updatedAt,
+        source: ld.sourceTaskId ? "report" : "artifact_link",
+      });
+    }
+    const publishedDocs = Array.from(publishedDocsByKey.values());
+    const distinctDisciplines = new Set<string>([
+      ...childWorkItems.map((c) => c.itemType),
+      ...(item.linkedTickets ?? []).map((t) => t.roleLabel).filter(Boolean),
+    ]);
+    const taskArchetype = inferTaskArchetype({
+      explicitArchetype: item.taskArchetype ?? null,
+      itemType: item.itemType,
+      subtaskCount: childWorkItems.length,
+      ticketCount: (item.linkedTickets ?? []).length,
+      decisionCount: decisions.length,
+      publishedDocCount: publishedDocs.length,
+      explorePlanCount: linkedExplorePlans.length,
+      distinctDisciplineCount: distinctDisciplines.size,
+    });
+    const effectiveProgress = computeEffectiveTaskProgress({
+      status: item.status,
+      lifecycleStage: item.lifecycleStage,
+      progressPct: item.progressPct,
+      totalSubtasks: childWorkItems.length,
+      doneSubtasks: childWorkItems.filter(
+        (c) => c.status === "done" || c.status === "canceled",
+      ).length,
+      totalTickets: (item.linkedTickets ?? []).length,
+      doneTickets: (item.linkedTickets ?? []).filter((t) =>
+        ["done", "merged", "canceled", "stopped"].includes(
+          String(t.ticketStatus ?? t.status).toLowerCase(),
+        ),
+      ).length,
+      checklistTotal: checklistRows.length,
+      checklistDone: checklistRows.filter((c) => c.is_done === 1).length,
+      totalDecisions: decisions.length,
+      decidedCount: decisions.filter((d) => d.status === "decided").length,
+    });
+
     return {
       item,
       checklists: checklistRows.map((c) =>
@@ -1947,6 +2133,10 @@ export class WorkItemService {
       childWorkItems,
       linkedDocs,
       traceSummary,
+      decisions,
+      publishedDocs,
+      taskArchetype,
+      effectiveProgress,
       ...(diffSummaries !== undefined ? { diffSummaries } : {}),
     };
   }
@@ -2053,6 +2243,7 @@ export class WorkItemService {
              priority, labels_json, phase_name,
              owner_member_id, assignee_member_id, claimed_at, requester_member_id, reviewer_member_id,
              start_at, due_at, actual_start_at, completed_at, estimate_hours, is_milestone, progress_pct, progress_mode,
+             task_archetype,
              version, created_at, updated_at
            ) VALUES (
              ?, ?, ?, ?, ?, ?,
@@ -2062,6 +2253,7 @@ export class WorkItemService {
              ?, ?, ?,
              ?, ?, ?, ?, ?,
              ?, ?, ?, ?, ?, ?, ?, ?,
+             ?,
              1, ?, ?
            )`,
         )
@@ -2100,6 +2292,7 @@ export class WorkItemService {
           data.isMilestone ? 1 : 0,
           progressPct,
           data.progressMode,
+          data.taskArchetype ?? null,
           now,
           now,
         );
@@ -2190,6 +2383,7 @@ export class WorkItemService {
              owner_member_id = ?, assignee_member_id = ?, reviewer_member_id = ?,
              start_at = ?, due_at = ?, estimate_hours = ?, actual_hours = ?,
              is_milestone = ?, progress_pct = ?, progress_mode = ?, review_policy = ?,
+             task_archetype = ?,
              version = version + 1, updated_at = ?
            WHERE id = ? AND project_id = ? AND version = ?`,
         )
@@ -2215,6 +2409,7 @@ export class WorkItemService {
           data.progressPct !== undefined ? data.progressPct : existing.progress_pct,
           data.progressMode ?? existing.progress_mode,
           data.reviewPolicy ?? existing.review_policy ?? "require_review",
+          data.taskArchetype !== undefined ? data.taskArchetype : (existing.task_archetype ?? null),
           now,
           itemId,
           projectId,
@@ -3142,11 +3337,471 @@ export class WorkItemService {
         .run(id, itemId, kind, ref, stringifyJson(meta), now);
       if (kind === "ticket" || kind === "task_report") {
         this.syncSessionAndReportLinksTx(projectId, itemId, ref, meta, now);
+      } else if (kind === "artifact" && isFormalPublishedDocPath(ref)) {
+        const cleanPath = ref.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+        const docNorm = normalizeDocPathKey(cleanPath);
+        const category = classifyPublishedDocCategory(
+          cleanPath,
+          typeof meta.category === "string" ? meta.category : null,
+        );
+        const role = inferPublishedDocRole(
+          cleanPath,
+          category,
+          typeof meta.role === "string" ? meta.role : null,
+        );
+        const title =
+          typeof meta.title === "string" && meta.title.trim()
+            ? meta.title.trim()
+            : cleanPath.split("/").pop() || cleanPath;
+        try {
+          this.db
+            .prepare(
+              `INSERT INTO work_item_doc_links (
+                 id, project_id, work_item_id, doc_path, doc_path_norm,
+                 title, category, role, source, created_at, updated_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'artifact_link', ?, ?)
+               ON CONFLICT(project_id, work_item_id, doc_path_norm) DO UPDATE SET
+                 title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE work_item_doc_links.title END,
+                 category = excluded.category,
+                 updated_at = excluded.updated_at`,
+            )
+            .run(
+              newId("widl"),
+              projectId,
+              itemId,
+              cleanPath,
+              docNorm,
+              title,
+              category,
+              role,
+              now,
+              now,
+            );
+        } catch {
+          // ignore pre-057 stripped schemas
+        }
       }
       this.recordEvent(itemId, "link", actor, ref, { kind, ref });
     })();
     this.emitUpdated(projectId, itemId);
     return WorkItemLinkSchema.parse({ id, itemId, kind, ref, meta, createdAt: now });
+  }
+
+  // ==================== Task-local Decisions & Formal Doc Links ====================
+
+  listWorkItemDecisions(projectId: string, itemId: string): TaskDecisionRecord[] {
+    try {
+      const rows = this.db
+        .prepare(
+          `SELECT id, work_item_id, title, status, rationale, options_json,
+                  decided_by, decided_by_name, decided_at, trace_ref, promoted_doc_path,
+                  created_at, updated_at
+           FROM work_item_decisions
+           WHERE project_id = ? AND work_item_id = ?
+           ORDER BY created_at ASC`,
+        )
+        .all(projectId, itemId) as Array<{
+        id: string;
+        work_item_id: string;
+        title: string;
+        status: "open" | "decided" | "superseded";
+        rationale: string;
+        options_json: string | null;
+        decided_by: string | null;
+        decided_by_name: string | null;
+        decided_at: number | null;
+        trace_ref: string | null;
+        promoted_doc_path: string | null;
+        created_at: number;
+        updated_at: number;
+      }>;
+      const memberIds = rows
+        .map((r) => r.decided_by)
+        .filter((id): id is string => Boolean(id));
+      const memberMap = this.buildMemberSummaryMap(memberIds);
+      return rows.map((r) => {
+        const parsedOptions = r.options_json
+          ? parseJson<TaskDecisionOption[]>(r.options_json, [])
+          : undefined;
+        return TaskDecisionRecordSchema.parse({
+          id: r.id,
+          workItemId: r.work_item_id,
+          title: r.title,
+          status: r.status,
+          rationale: r.rationale ?? "",
+          ...(parsedOptions && parsedOptions.length > 0 ? { options: parsedOptions } : {}),
+          decidedBy: r.decided_by ?? null,
+          decidedByName:
+            r.decided_by_name ??
+            (r.decided_by ? (memberMap.get(r.decided_by)?.displayName ?? null) : null),
+          decidedAt: r.decided_at ?? null,
+          traceRef: r.trace_ref ?? null,
+          promotedDocPath: r.promoted_doc_path ?? null,
+          createdAt: r.created_at,
+          updatedAt: r.updated_at,
+        });
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  createWorkItemDecision(
+    projectId: string,
+    itemId: string,
+    input: unknown,
+    actor: WorkItemActor = {},
+  ): TaskDecisionRecord {
+    assertFound(this.getRow(projectId, itemId), `Work item '${itemId}' not found`, "WORK_ITEM_NOT_FOUND");
+    const data = parseWithSchema(
+      CreateTaskDecisionInputSchema,
+      input,
+      "INVALID_DECISION_INPUT",
+    );
+    const id = newId("dec");
+    const now = Date.now();
+    const decidedBy = data.decidedBy ?? actor.memberId ?? null;
+    let decidedByName = data.decidedByName ?? null;
+    if (!decidedByName && decidedBy) {
+      decidedByName = this.buildMemberSummaryMap([decidedBy]).get(decidedBy)?.displayName ?? null;
+    }
+    const decidedAt =
+      data.status === "decided" ? (data.decidedAt ?? now) : (data.decidedAt ?? null);
+    const optionsJson =
+      data.options && data.options.length > 0 ? stringifyJson(data.options) : null;
+
+    this.db
+      .prepare(
+        `INSERT INTO work_item_decisions (
+           id, project_id, work_item_id, title, status, rationale, options_json,
+           decided_by, decided_by_name, decided_at, trace_ref, promoted_doc_path,
+           created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+      )
+      .run(
+        id,
+        projectId,
+        itemId,
+        data.title,
+        data.status,
+        data.rationale,
+        optionsJson,
+        decidedBy,
+        decidedByName,
+        decidedAt,
+        data.traceRef ?? null,
+        now,
+        now,
+      );
+
+    this.emitUpdated(projectId, itemId);
+    return TaskDecisionRecordSchema.parse({
+      id,
+      workItemId: itemId,
+      title: data.title,
+      status: data.status,
+      rationale: data.rationale,
+      ...(data.options && data.options.length > 0 ? { options: data.options } : {}),
+      decidedBy,
+      decidedByName,
+      decidedAt,
+      traceRef: data.traceRef ?? null,
+      promotedDocPath: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  updateWorkItemDecision(
+    projectId: string,
+    itemId: string,
+    decisionId: string,
+    input: unknown,
+    actor: WorkItemActor = {},
+  ): TaskDecisionRecord {
+    assertFound(this.getRow(projectId, itemId), `Work item '${itemId}' not found`, "WORK_ITEM_NOT_FOUND");
+    const data = parseWithSchema(
+      UpdateTaskDecisionInputSchema,
+      input,
+      "INVALID_DECISION_PATCH",
+    );
+    const existing = assertFound(
+      this.db
+        .prepare(
+          `SELECT * FROM work_item_decisions
+           WHERE id = ? AND project_id = ? AND work_item_id = ?`,
+        )
+        .get(decisionId, projectId, itemId) as
+        | {
+            id: string;
+            work_item_id: string;
+            title: string;
+            status: "open" | "decided" | "superseded";
+            rationale: string;
+            options_json: string | null;
+            decided_by: string | null;
+            decided_by_name: string | null;
+            decided_at: number | null;
+            trace_ref: string | null;
+            promoted_doc_path: string | null;
+            created_at: number;
+            updated_at: number;
+          }
+        | undefined,
+      `Decision '${decisionId}' not found`,
+      "DECISION_NOT_FOUND",
+    );
+    const now = Date.now();
+    const nextStatus = data.status ?? existing.status;
+    const nextDecidedBy =
+      data.decidedBy !== undefined
+        ? data.decidedBy
+        : nextStatus === "decided" && !existing.decided_by
+          ? (actor.memberId ?? null)
+          : existing.decided_by;
+    let nextDecidedByName =
+      data.decidedByName !== undefined ? data.decidedByName : existing.decided_by_name;
+    if (!nextDecidedByName && nextDecidedBy) {
+      nextDecidedByName =
+        this.buildMemberSummaryMap([nextDecidedBy]).get(nextDecidedBy)?.displayName ?? null;
+    }
+    const nextDecidedAt =
+      data.decidedAt !== undefined
+        ? data.decidedAt
+        : nextStatus === "decided"
+          ? (existing.decided_at ?? now)
+          : existing.decided_at;
+    const nextOptionsJson =
+      data.options === undefined
+        ? existing.options_json
+        : data.options && data.options.length > 0
+          ? stringifyJson(data.options)
+          : null;
+    const nextTitle = data.title ?? existing.title;
+    const nextRationale = data.rationale ?? existing.rationale;
+    const nextTraceRef = data.traceRef !== undefined ? data.traceRef : existing.trace_ref;
+
+    this.db
+      .prepare(
+        `UPDATE work_item_decisions SET
+           title = ?, status = ?, rationale = ?, options_json = ?,
+           decided_by = ?, decided_by_name = ?, decided_at = ?, trace_ref = ?,
+           updated_at = ?
+         WHERE id = ? AND project_id = ? AND work_item_id = ?`,
+      )
+      .run(
+        nextTitle,
+        nextStatus,
+        nextRationale,
+        nextOptionsJson,
+        nextDecidedBy,
+        nextDecidedByName,
+        nextDecidedAt,
+        nextTraceRef,
+        now,
+        decisionId,
+        projectId,
+        itemId,
+      );
+
+    this.emitUpdated(projectId, itemId);
+    const parsedOptions = nextOptionsJson
+      ? parseJson<TaskDecisionOption[]>(nextOptionsJson, [])
+      : undefined;
+    return TaskDecisionRecordSchema.parse({
+      id: existing.id,
+      workItemId: existing.work_item_id,
+      title: nextTitle,
+      status: nextStatus,
+      rationale: nextRationale,
+      ...(parsedOptions && parsedOptions.length > 0 ? { options: parsedOptions } : {}),
+      decidedBy: nextDecidedBy,
+      decidedByName: nextDecidedByName,
+      decidedAt: nextDecidedAt,
+      traceRef: nextTraceRef,
+      promotedDocPath: existing.promoted_doc_path,
+      createdAt: existing.created_at,
+      updatedAt: now,
+    });
+  }
+
+  deleteWorkItemDecision(projectId: string, itemId: string, decisionId: string): void {
+    assertFound(this.getRow(projectId, itemId), `Work item '${itemId}' not found`, "WORK_ITEM_NOT_FOUND");
+    const res = this.db
+      .prepare(
+        `DELETE FROM work_item_decisions
+         WHERE id = ? AND project_id = ? AND work_item_id = ?`,
+      )
+      .run(decisionId, projectId, itemId);
+    if (res.changes === 0) {
+      throw new ServiceError(`Decision '${decisionId}' not found`, 404, "DECISION_NOT_FOUND");
+    }
+    this.emitUpdated(projectId, itemId);
+  }
+
+  getWorkItemDecision(
+    projectId: string,
+    itemId: string,
+    decisionId: string,
+  ): TaskDecisionRecord {
+    const list = this.listWorkItemDecisions(projectId, itemId);
+    return assertFound(
+      list.find((d) => d.id === decisionId),
+      `Decision '${decisionId}' not found`,
+      "DECISION_NOT_FOUND",
+    );
+  }
+
+  markDecisionPromoted(
+    projectId: string,
+    itemId: string,
+    decisionId: string,
+    docPath: string,
+    title: string,
+    category: "design" | "tech" | "art" | "qa" | "general",
+    role: TaskPublishedDocRole,
+    actor: WorkItemActor = {},
+  ): { decision: TaskDecisionRecord; docLink: TaskPublishedDocLink } {
+    assertFound(this.getRow(projectId, itemId), `Work item '${itemId}' not found`, "WORK_ITEM_NOT_FOUND");
+    const cleanPath = docPath.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+    const docNorm = normalizeDocPathKey(cleanPath);
+    const now = Date.now();
+    this.db.transaction(() => {
+      const upd = this.db
+        .prepare(
+          `UPDATE work_item_decisions
+           SET promoted_doc_path = ?, updated_at = ?
+           WHERE id = ? AND project_id = ? AND work_item_id = ?`,
+        )
+        .run(cleanPath, now, decisionId, projectId, itemId);
+      if (upd.changes === 0) {
+        throw new ServiceError(`Decision '${decisionId}' not found`, 404, "DECISION_NOT_FOUND");
+      }
+      this.db
+        .prepare(
+          `INSERT INTO work_item_doc_links (
+             id, project_id, work_item_id, doc_path, doc_path_norm,
+             title, category, role, source, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'promoted_decision', ?, ?)
+           ON CONFLICT(project_id, work_item_id, doc_path_norm) DO UPDATE SET
+             doc_path = excluded.doc_path,
+             title = excluded.title,
+             category = excluded.category,
+             role = excluded.role,
+             source = 'promoted_decision',
+             updated_at = excluded.updated_at`,
+        )
+        .run(newId("widl"), projectId, itemId, cleanPath, docNorm, title, category, role, now, now);
+      this.recordEvent(itemId, "link", actor, cleanPath, {
+        kind: "published_doc",
+        docPath: cleanPath,
+        decisionId,
+        role,
+      });
+    })();
+    this.emitUpdated(projectId, itemId);
+    const decision = this.getWorkItemDecision(projectId, itemId, decisionId);
+    const docLink = TaskPublishedDocLinkSchema.parse({
+      docPath: cleanPath,
+      title,
+      category,
+      role,
+      updatedAt: now,
+      source: "promoted_decision",
+    });
+    return { decision, docLink };
+  }
+
+  upsertWorkItemDocLink(
+    projectId: string,
+    itemId: string,
+    input: unknown,
+    actor: WorkItemActor = {},
+  ): TaskPublishedDocLink {
+    assertFound(this.getRow(projectId, itemId), `Work item '${itemId}' not found`, "WORK_ITEM_NOT_FOUND");
+    const data = parseWithSchema(
+      UpsertWorkItemDocLinkInputSchema,
+      input,
+      "INVALID_DOC_LINK_INPUT",
+    );
+    const cleanPath = data.docPath.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!isFormalPublishedDocPath(cleanPath)) {
+      throw new ServiceError(
+        "仅允许关联文档域下的正式文档路径（docs/... 或根目录核心文档），过程报告请保留在任务内。",
+        400,
+        "INVALID_PUBLISHED_DOC_PATH",
+      );
+    }
+    const docNorm = normalizeDocPathKey(cleanPath);
+    const category = classifyPublishedDocCategory(cleanPath, data.category ?? null);
+    const role = inferPublishedDocRole(cleanPath, category, data.role ?? null);
+    const title = (data.title && data.title.trim()) || cleanPath.split("/").pop() || cleanPath;
+    const now = Date.now();
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO work_item_doc_links (
+             id, project_id, work_item_id, doc_path, doc_path_norm,
+             title, category, role, source, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'explicit', ?, ?)
+           ON CONFLICT(project_id, work_item_id, doc_path_norm) DO UPDATE SET
+             doc_path = excluded.doc_path,
+             title = excluded.title,
+             category = excluded.category,
+             role = excluded.role,
+             source = 'explicit',
+             updated_at = excluded.updated_at`,
+        )
+        .run(newId("widl"), projectId, itemId, cleanPath, docNorm, title, category, role, now, now);
+      this.recordEvent(itemId, "link", actor, cleanPath, {
+        kind: "published_doc",
+        docPath: cleanPath,
+        role,
+      });
+    })();
+    this.emitUpdated(projectId, itemId);
+    return TaskPublishedDocLinkSchema.parse({
+      docPath: cleanPath,
+      title,
+      category,
+      role,
+      updatedAt: now,
+      source: "explicit",
+    });
+  }
+
+  removeWorkItemDocLink(projectId: string, itemId: string, docPath: string): boolean {
+    assertFound(this.getRow(projectId, itemId), `Work item '${itemId}' not found`, "WORK_ITEM_NOT_FOUND");
+    const docNorm = normalizeDocPathKey(docPath);
+    if (!docNorm) {
+      throw new ServiceError("docPath 不能为空", 400, "INVALID_DOC_PATH");
+    }
+    let removed = false;
+    this.db.transaction(() => {
+      const del = this.db
+        .prepare(
+          `DELETE FROM work_item_doc_links
+           WHERE project_id = ? AND work_item_id = ? AND doc_path_norm = ?`,
+        )
+        .run(projectId, itemId, docNorm);
+      if (del.changes > 0) removed = true;
+
+      const artLinks = this.db
+        .prepare(
+          `SELECT id, ref FROM work_item_links WHERE item_id = ? AND kind = 'artifact'`,
+        )
+        .all(itemId) as Array<{ id: string; ref: string }>;
+      for (const al of artLinks) {
+        if (normalizeDocPathKey(al.ref) === docNorm) {
+          this.db.prepare("DELETE FROM work_item_links WHERE id = ?").run(al.id);
+          removed = true;
+        }
+      }
+    })();
+    if (removed) {
+      this.emitUpdated(projectId, itemId);
+    }
+    return removed;
   }
 
   private syncSessionAndReportLinksTx(

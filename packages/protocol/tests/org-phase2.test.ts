@@ -122,13 +122,14 @@ describe("Phase 2 protocol schemas, guardrails, permissions, and gsorg tool surf
     expect(r0).toContain("org_conclude_group");
     expect(r0).toContain("org_propose_member");
     expect(r0).toContain("org_model_pool");
-    expect(r0).toHaveLength(26);
+    expect(r0).toContain("org_record_decision");
+    expect(r0).toHaveLength(27);
     expect(r0).not.toContain("org_read_doc");
     expect(r0).not.toContain("org_read_diff_summary");
 
     expect(r1).toContain("org_read_doc");
     expect(r1).toContain("org_read_artifact");
-    expect(r1).toHaveLength(28);
+    expect(r1).toHaveLength(29);
     expect(r1).not.toContain("org_read_diff_summary");
 
     expect(r2).toContain("org_read_doc");
@@ -136,7 +137,7 @@ describe("Phase 2 protocol schemas, guardrails, permissions, and gsorg tool surf
     expect(r2).toContain("org_message_ticket");
     expect(r2).toContain("org_create_group");
     expect(r2).toContain("org_conclude_group");
-    expect(r2).toHaveLength(29);
+    expect(r2).toHaveLength(30);
 
     const readOnlyPermTrue = getAllowedGsorgToolNames("R1", {
       autonomy: "read_only",
@@ -197,13 +198,13 @@ describe("Phase 2 protocol schemas, guardrails, permissions, and gsorg tool surf
       "org_submit_work_item_for_review",
       "org_complete_work_item",
     ]);
-    expect(ALL_GSORG_TOOL_NAMES_WITH_REVIEW).toHaveLength(32);
+    expect(ALL_GSORG_TOOL_NAMES_WITH_REVIEW).toHaveLength(33);
     const r0Rev = getAllowedGsorgToolNames("R0", { includeWorkItemReviewTools: true });
     const r1Rev = getAllowedGsorgToolNames("R1", { includeWorkItemReviewTools: true });
     const r2Rev = getAllowedGsorgToolNames("R2", { includeWorkItemReviewTools: true });
-    expect(r0Rev).toHaveLength(29);
-    expect(r1Rev).toHaveLength(31);
-    expect(r2Rev).toHaveLength(32);
+    expect(r0Rev).toHaveLength(30);
+    expect(r1Rev).toHaveLength(32);
+    expect(r2Rev).toHaveLength(33);
     for (const tool of GSORG_WORK_ITEM_REVIEW_TOOLS) {
       expect(r0Rev).toContain(tool);
       expect(r1Rev).toContain(tool);

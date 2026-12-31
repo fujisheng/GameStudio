@@ -533,6 +533,126 @@ export type WorkItemLinkedTicketSummary = z.infer<
   typeof WorkItemLinkedTicketSummarySchema
 >;
 
+export const TaskArchetypeSchema = z.enum([
+  "discovery",
+  "epic",
+  "implementation",
+  "lightweight",
+]);
+export type TaskArchetype = z.infer<typeof TaskArchetypeSchema>;
+
+export const TaskDecisionStatusSchema = z.enum([
+  "open",
+  "decided",
+  "superseded",
+]);
+export type TaskDecisionStatus = z.infer<typeof TaskDecisionStatusSchema>;
+
+export const TaskDecisionOptionSchema = z.object({
+  label: z.string().trim().min(1).max(200),
+  pros: z.string().trim().max(500).optional(),
+  cons: z.string().trim().max(500).optional(),
+  chosen: z.boolean().optional(),
+});
+export type TaskDecisionOption = z.infer<typeof TaskDecisionOptionSchema>;
+
+export const TaskDecisionRecordSchema = z.object({
+  id: z.string().min(1),
+  workItemId: z.string().min(1),
+  title: z.string().trim().min(1).max(240),
+  status: TaskDecisionStatusSchema.default("decided"),
+  rationale: z.string().max(4000).default(""),
+  options: z.array(TaskDecisionOptionSchema).max(10).optional(),
+  decidedBy: z.string().trim().min(1).nullable().optional(),
+  decidedByName: z.string().trim().min(1).nullable().optional(),
+  decidedAt: z.number().int().nonnegative().nullable().optional(),
+  traceRef: z.string().trim().min(1).max(300).nullable().optional(),
+  promotedDocPath: z.string().trim().min(1).max(400).nullable().optional(),
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
+});
+export type TaskDecisionRecord = z.infer<typeof TaskDecisionRecordSchema>;
+
+export const TaskPublishedDocRoleSchema = z.enum([
+  "gdd",
+  "tech_spec",
+  "art_spec",
+  "qa_report",
+  "conclusion",
+  "reference",
+]);
+export type TaskPublishedDocRole = z.infer<typeof TaskPublishedDocRoleSchema>;
+
+export const TaskPublishedDocSourceSchema = z.enum([
+  "explicit",
+  "report",
+  "artifact_link",
+  "promoted_decision",
+]);
+export type TaskPublishedDocSource = z.infer<typeof TaskPublishedDocSourceSchema>;
+
+export const TaskPublishedDocLinkSchema = z.object({
+  docPath: z.string().trim().min(1).max(400),
+  title: z.string().trim().min(1).max(240),
+  category: z.enum(["design", "tech", "art", "qa", "general"]).default("general"),
+  role: TaskPublishedDocRoleSchema.default("reference"),
+  updatedAt: z.number().int().nonnegative().nullable().optional(),
+  source: TaskPublishedDocSourceSchema.default("explicit"),
+});
+export type TaskPublishedDocLink = z.infer<typeof TaskPublishedDocLinkSchema>;
+
+export const CreateTaskDecisionInputSchema = z.object({
+  title: z.string().trim().min(1).max(240),
+  status: TaskDecisionStatusSchema.optional().default("decided"),
+  rationale: z.string().trim().max(4000).optional().default(""),
+  options: z.array(TaskDecisionOptionSchema).max(10).optional(),
+  decidedBy: z.string().trim().min(1).nullable().optional(),
+  decidedByName: z.string().trim().min(1).nullable().optional(),
+  decidedAt: z.number().int().nonnegative().nullable().optional(),
+  traceRef: z.string().trim().min(1).max(300).nullable().optional(),
+});
+export type CreateTaskDecisionInput = z.infer<typeof CreateTaskDecisionInputSchema>;
+
+export const UpdateTaskDecisionInputSchema = z.object({
+  title: z.string().trim().min(1).max(240).optional(),
+  status: TaskDecisionStatusSchema.optional(),
+  rationale: z.string().trim().max(4000).optional(),
+  options: z.array(TaskDecisionOptionSchema).max(10).nullable().optional(),
+  decidedBy: z.string().trim().min(1).nullable().optional(),
+  decidedByName: z.string().trim().min(1).nullable().optional(),
+  decidedAt: z.number().int().nonnegative().nullable().optional(),
+  traceRef: z.string().trim().min(1).max(300).nullable().optional(),
+});
+export type UpdateTaskDecisionInput = z.infer<typeof UpdateTaskDecisionInputSchema>;
+
+export const PromoteTaskDecisionInputSchema = z.object({
+  category: z.enum(["design", "tech", "art", "qa", "general"]).optional().default("design"),
+  fileName: z.string().trim().min(1).max(160).optional(),
+  title: z.string().trim().min(1).max(240).optional(),
+  role: TaskPublishedDocRoleSchema.optional().default("conclusion"),
+});
+export type PromoteTaskDecisionInput = z.infer<typeof PromoteTaskDecisionInputSchema>;
+
+export const UpsertWorkItemDocLinkInputSchema = z.object({
+  docPath: z.string().trim().min(1).max(400),
+  role: TaskPublishedDocRoleSchema.optional(),
+  title: z.string().trim().max(240).optional(),
+  category: z.enum(["design", "tech", "art", "qa", "general"]).optional(),
+});
+export type UpsertWorkItemDocLinkInput = z.infer<typeof UpsertWorkItemDocLinkInputSchema>;
+
+export const DocLinkedWorkItemSummarySchema = z.object({
+  id: z.string().min(1),
+  code: z.string().min(1),
+  title: z.string().min(1),
+  status: WorkItemStatusSchema,
+  lifecycleStage: TaskLifecycleStageSchema.nullable().optional(),
+  progress: z.number().int().min(0).max(100),
+  taskArchetype: TaskArchetypeSchema,
+  role: TaskPublishedDocRoleSchema.default("reference"),
+});
+export type DocLinkedWorkItemSummary = z.infer<typeof DocLinkedWorkItemSummarySchema>;
+
 export const WorkItemSchema = z.object({
   id: z.string().min(1),
   projectId: z.string().min(1),
@@ -602,6 +722,11 @@ export const WorkItemSchema = z.object({
   reviewSubmittedBy: OrgMemberSummarySchema.nullable().optional(),
   sessionStats: WorkItemSessionStatsSchema.optional(),
   isPendingReview: z.boolean().optional(),
+  taskArchetype: TaskArchetypeSchema.nullable().optional(),
+  effectiveProgress: z.number().int().min(0).max(100).optional(),
+  decisionCount: z.number().int().nonnegative().optional(),
+  publishedDocCount: z.number().int().nonnegative().optional(),
+  childDoneCount: z.number().int().nonnegative().optional(),
 });
 export type WorkItem = z.infer<typeof WorkItemSchema>;
 
@@ -750,6 +875,10 @@ export const WorkItemDetailSchema = z.object({
   linkedDocs: z.array(WorkItemLinkedArtifactDocSchema).optional(),
   diffSummaries: z.array(TaskReportDiffFilesResponseSchema).optional(),
   traceSummary: WorkItemTraceSummarySchema.nullable().optional(),
+  decisions: z.array(TaskDecisionRecordSchema).optional(),
+  publishedDocs: z.array(TaskPublishedDocLinkSchema).optional(),
+  taskArchetype: TaskArchetypeSchema.optional(),
+  effectiveProgress: z.number().int().min(0).max(100).optional(),
 });
 export type WorkItemDetail = z.infer<typeof WorkItemDetailSchema>;
 
@@ -779,6 +908,7 @@ export const CreateWorkItemInputSchema = z.object({
   progressPct: z.number().int().min(0).max(100).optional().default(0),
   progressMode: WorkItemProgressModeSchema.optional().default("manual"),
   dependsOnItemIds: z.array(z.string().trim().min(1)).max(30).optional().default([]),
+  taskArchetype: TaskArchetypeSchema.nullable().optional(),
 });
 export type CreateWorkItemInput = z.infer<typeof CreateWorkItemInputSchema>;
 
@@ -805,6 +935,7 @@ export const UpdateWorkItemInputSchema = z.object({
   progressPct: z.number().int().min(0).max(100).optional(),
   progressMode: WorkItemProgressModeSchema.optional(),
   reviewPolicy: WorkItemReviewPolicySchema.optional(),
+  taskArchetype: TaskArchetypeSchema.nullable().optional(),
 });
 export type UpdateWorkItemInput = z.infer<typeof UpdateWorkItemInputSchema>;
 

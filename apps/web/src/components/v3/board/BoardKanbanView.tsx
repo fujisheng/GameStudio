@@ -12,8 +12,9 @@ import { StudioIcon } from "../../icons";
 import { ActionSheet } from "../../ui/ActionSheet";
 import { QuietTabs } from "../../ui/QuietTabs";
 import { useIsCompactViewport } from "../../ui/Sheet";
-import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
+import { type StatusDotTone } from "../../ui/StatusDot";
 import { WorkItemCard } from "../../board/WorkItemCard";
+import { TaskStatusRingIcon } from "../shared/TaskStatusRingIcon";
 import "../../../styles/v3/mobile-workbench.css";
 
 export type KanbanLifecycleColumnKey =
@@ -553,9 +554,11 @@ export function BoardKanbanView({
                           onClick={() => onOpenWorkItem(wi.id)}
                           className="flex min-h-[56px] w-full items-center gap-3 border-0 bg-transparent py-2 text-left"
                         >
-                          <StatusDot
-                            tone={wi.status === "done" ? "success" : wi.status === "blocked" ? "danger" : "accent"}
-                            size={6}
+                          <TaskStatusRingIcon
+                            status={wi.status}
+                            lifecycleStage={wi.lifecycleStage}
+                            progress={wi.effectiveProgress ?? wi.progressPct}
+                            size={14}
                           />
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
@@ -603,9 +606,11 @@ export function BoardKanbanView({
                     className="flex w-full flex-col items-stretch overflow-hidden gap-2 border-0 bg-transparent p-0 text-left"
                   >
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
-                      <StatusDot
-                        tone={isBlocked ? "danger" : derived.needsYou ? "warning" : activeColDef.tone}
-                        size={6}
+                      <TaskStatusRingIcon
+                        status={isBlocked ? "blocked" : derived.needsYou ? "reviewing" : wi.status}
+                        lifecycleStage={derived.stage}
+                        progress={wi.effectiveProgress ?? wi.progressPct}
+                        size={14}
                       />
                       <span className="font-mono">WI-{wi.number}</span>
                       {projectNameById?.get(wi.projectId) ? (
@@ -803,25 +808,20 @@ export function BoardKanbanView({
             >
               <div className="gs-v2-board-column-header">
                 <div className="flex min-w-0 items-center gap-2">
-                  {/* status-signal-system: done column header MUST NOT render .gs-dot-success */}
-                  {isDone ? (
-                    <StudioIcon
-                      name="check-circle"
-                      size="xs"
-                      className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-                    />
-                  ) : (
-                    <span
-                      aria-hidden="true"
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                        col.key === "executing"
-                          ? "bg-[var(--status-in-progress,var(--gs-warning))]"
+                  {/* status-signal-system: done column header uses unified TaskStatusRingIcon (zero .gs-dot-success) */}
+                  <TaskStatusRingIcon
+                    status={
+                      isDone
+                        ? "done"
+                        : col.key === "executing"
+                          ? "in_progress"
                           : col.key === "reviewing"
-                            ? "bg-[var(--info,var(--gs-accent))]"
-                            : "bg-[var(--faint-foreground,var(--gs-text-subtle))]"
-                      }`}
-                    />
-                  )}
+                            ? "reviewing"
+                            : "backlog"
+                    }
+                    progress={col.key === "executing" ? 50 : undefined}
+                    size={14}
+                  />
                   <h3 className="truncate text-[13px] font-semibold leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
                     {col.title}
                   </h3>

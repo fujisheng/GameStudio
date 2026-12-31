@@ -869,12 +869,11 @@ describe("[layout-3plus1-t2-work-board]", () => {
         "data-variant",
         "primary",
       );
-      expect(within(header).getByTestId("work-detail-bookmark-btn")).toBeInTheDocument();
-      expect(within(header).getByTestId("work-detail-share-btn")).toBeInTheDocument();
       expect(within(header).getByTestId("work-detail-more-btn")).toBeInTheDocument();
       expect(within(header).getByTestId("right-dock-utility-cluster")).toBeInTheDocument();
       await user.click(within(header).getByTestId("work-detail-more-btn"));
-      expect(await screen.findByTestId("work-detail-menu-copy-link")).toBeInTheDocument();
+      expect(await screen.findByTestId("work-detail-bookmark-btn")).toBeInTheDocument();
+      expect(screen.getByTestId("work-detail-share-btn")).toBeInTheDocument();
       expect(screen.getByTestId("work-detail-menu-review")).toBeInTheDocument();
       expect(screen.getByTestId("work-detail-menu-open-board")).toBeInTheDocument();
       fireEvent.keyDown(window, { key: "Escape" });
@@ -906,10 +905,10 @@ describe("[layout-3plus1-t2-work-board]", () => {
         );
       });
 
-      // Dynamic artifact entry & subtasks row open worker_session in auxiliary panel
-      expect(await screen.findByTestId("work-detail-artifacts-section")).toBeInTheDocument();
+      // Process record entry & subtasks row open worker_session in auxiliary panel
+      expect(await screen.findByTestId("work-detail-process-records-section")).toBeInTheDocument();
       expect(screen.getByTestId("work-detail-linked-ticket-job-1215")).toBeInTheDocument();
-      await user.click(screen.getByTestId("work-detail-artifact-ticket:job-1215"));
+      await user.click(screen.getByTestId("work-detail-process-record-ticket:job-1215"));
       expect(openRightDockPane).toHaveBeenCalledWith(
         expect.objectContaining({
           kind: "worker_session",
@@ -920,7 +919,7 @@ describe("[layout-3plus1-t2-work-board]", () => {
         }),
       );
 
-      // Quiet properties inspector keeps priority select & inline submit classes
+      // Borderless inline priority control & inline submit classes
       const prioSelect = await screen.findByRole("combobox", { name: "工作项优先级" });
       expect(prioSelect.className).toContain("gs-work-detail-priority-select");
       expect(prioSelect).toHaveAttribute("data-value", "p1");
@@ -928,7 +927,9 @@ describe("[layout-3plus1-t2-work-board]", () => {
       expect(sendBtn).toHaveAttribute("data-variant", "ghost");
       expect(sendBtn).toBeDisabled();
       expect(sendBtn.className).toContain("gs-work-detail-inline-submit");
-      const addChecklistBtn = screen.getByRole("button", { name: "添加" });
+      await user.click(within(header).getByTestId("work-detail-more-btn"));
+      await user.click(await screen.findByTestId("work-detail-menu-add-checklist"));
+      const addChecklistBtn = await screen.findByRole("button", { name: "添加" });
       expect(addChecklistBtn.className).toContain("gs-work-detail-inline-submit");
       const commentInput = await screen.findByPlaceholderText("添加评论…");
       await user.type(commentInput, "确认方案基线");
@@ -1541,13 +1542,13 @@ describe("[v8-w2-work-reports]", () => {
         </StudioContext.Provider>,
       );
 
-      // Scheme A: pure-reference summary entry, dynamic artifact groups, and subtasks tree
+      // Layout A: pure-reference summary entry, process records, zero right inspector, and subtasks tree
       expect(await screen.findByTestId("work-detail-primary-action-btn")).toHaveTextContent(
         "重新打开",
       );
-      const artifactsSection = await screen.findByTestId("work-detail-artifacts-section");
+      const processSection = await screen.findByTestId("work-detail-process-records-section");
       await waitFor(() => {
-        expect(artifactsSection).toHaveTextContent("1 文件");
+        expect(processSection).toHaveTextContent("1 文件");
       });
       const summaryEntry = screen.getByTestId("work-detail-summary-entry");
       await user.click(summaryEntry);
@@ -1558,13 +1559,12 @@ describe("[v8-w2-work-reports]", () => {
         }),
       );
 
-      // Right-edge quiet properties inspector carries data-col3-allowed-aside="true"
-      const aside = await screen.findByTestId("work-detail-properties-inspector");
-      expect(aside).toHaveAttribute("data-col3-allowed-aside", "true");
+      // Layout A removes the old right-edge properties inspector in favor of inline props
+      expect(screen.queryByTestId("work-detail-properties-inspector")).toBeNull();
+      expect(screen.getByTestId("work-detail-inline-props")).toBeInTheDocument();
 
-      // Dynamic tech_spec group opens linked ExplorePlan in auxiliary panel
-      expect(screen.getByTestId("work-detail-artifact-group-tech_spec")).toBeInTheDocument();
-      await user.click(screen.getByTestId("work-detail-artifact-plan:plan-1"));
+      // Process record opens linked ExplorePlan in auxiliary panel
+      await user.click(screen.getByTestId("work-detail-process-record-plan:plan-1"));
       expect(mockOpenRightDockPane).toHaveBeenCalledWith(
         expect.objectContaining({
           kind: "creative_plan",
@@ -1572,7 +1572,7 @@ describe("[v8-w2-work-reports]", () => {
         }),
       );
 
-      // Subtasks & execution decomposition section lists linked tickets and opens session pane
+      // Subtasks section lists linked tickets and opens session pane
       const subtasksSection = screen.getByTestId("work-detail-subtasks-section");
       expect(within(subtasksSection).getByTestId("work-detail-linked-ticket-tkt-1")).toBeInTheDocument();
       expect(within(subtasksSection).getByTestId("work-detail-linked-ticket-tkt-2")).toBeInTheDocument();

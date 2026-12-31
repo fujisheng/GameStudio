@@ -7,8 +7,9 @@ import {
   type FormEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import type { ChatQuote } from "@gamestudio/protocol";
+import type { ChatQuote, DocLinkedWorkItemSummary } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
+import { TaskStatusRingIcon } from "./v3/shared/TaskStatusRingIcon";
 import { EmbeddedScrollRegion } from "./ui/EmbeddedScrollRegion";
 import { EmptyState } from "./ui/EmptyState";
 import { ErrorState } from "./ui/ErrorState";
@@ -63,6 +64,7 @@ import {
   setGlobalDocTarget,
   useAllProjectsInlineState,
 } from "../lib/v3/workspace-scope";
+import { setWorkCol2SelectedItemId } from "../lib/v3/work-col2-store";
 import {
   bumpDocsDataVersion,
   resetDocsFilters,
@@ -447,6 +449,9 @@ export function ProjectKnowledgeBaseView({
   });
   const [loadingFile, setLoadingFile] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [activeFileLinkedWorkItems, setActiveFileLinkedWorkItems] = useState<
+    DocLinkedWorkItemSummary[] | null
+  >(null);
   const [copiedPath, setCopiedPath] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -1065,9 +1070,11 @@ export function ProjectKnowledgeBaseView({
     ) {
       setFileContent(null);
       setFileError(null);
+      setActiveFileLinkedWorkItems(null);
       return;
     }
     let cancelled = false;
+    setActiveFileLinkedWorkItems(null);
     const cachedFile = getCachedKnowledgeFile(projectId, activeItem.path);
     if (cachedFile !== null) {
       setFileContent(cachedFile);
@@ -1082,6 +1089,7 @@ export function ProjectKnowledgeBaseView({
         if (!cancelled) {
           setCachedKnowledgeFile(projectId, activeItem.path, res.content);
           setFileContent((prev) => (prev === res.content ? prev : res.content));
+          setActiveFileLinkedWorkItems(res.item?.linkedWorkItems ?? null);
         }
       })
       .catch((err) => {
@@ -2806,6 +2814,60 @@ export function ProjectKnowledgeBaseView({
                     </span>
                   )}
                 </div>
+
+                {(() => {
+                  const linkedWorkItems =
+                    activeFileLinkedWorkItems ?? activeItem.linkedWorkItems ?? [];
+                  if (linkedWorkItems.length === 0) return null;
+                  return (
+                    <div
+                      data-testid="wiki-doc-linked-work-items"
+                      className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[12px]"
+                    >
+                      <span className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                        关联任务
+                      </span>
+                      {linkedWorkItems.map((wi) => (
+                        <button
+                          key={wi.id}
+                          type="button"
+                          data-testid={`wiki-backlink-task-${wi.id}`}
+                          onClick={() => {
+                            if (v3?.enterProjectTasks) {
+                              v3.enterProjectTasks(projectId, {
+                                itemId: wi.id,
+                                navigationMode: "drill",
+                              });
+                            } else {
+                              setWorkCol2SelectedItemId(projectId, wi.id);
+                              openProjectView?.(projectId, "board", {
+                                navigationMode: "drill",
+                              });
+                            }
+                          }}
+                          className="inline-flex h-[24px] max-w-[440px] items-center gap-1.5 rounded-[5px] border-0 bg-transparent px-1.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                        >
+                          <TaskStatusRingIcon
+                            status={wi.status}
+                            lifecycleStage={wi.lifecycleStage}
+                            progress={wi.progress}
+                            size={12}
+                          />
+                          <span className="shrink-0 font-mono text-[11px] text-[var(--muted-foreground)]">
+                            {wi.code}
+                          </span>
+                          <span className="min-w-0 truncate">{wi.title}</span>
+                          <StudioIcon
+                            name="arrow-up-right"
+                            size="xs"
+                            className="shrink-0 opacity-65"
+                            aria-hidden
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
               </header>
 
               {/* 历史文档隔离警示（安静单行图标提示，零左竖线） */}

@@ -535,3 +535,26 @@ export const OrgCompleteWorkItemInputSchema = z.object({
 export type OrgCompleteWorkItemInput = z.infer<
   typeof OrgCompleteWorkItemInputSchema
 >;
+
+/** Input schema for recording a task-local structured decision (`org_record_decision`). */
+export const OrgRecordDecisionInputSchema = z.object({
+  itemId: z.string().trim().min(1),
+  title: z.string().trim().min(1).max(240),
+  status: z.enum(["open", "decided", "superseded"]).optional().default("decided"),
+  rationale: z.string().trim().max(4000).optional().default(""),
+  options: z
+    .array(
+      z.object({
+        label: z.string().trim().min(1).max(200),
+        pros: z.string().trim().max(500).optional(),
+        cons: z.string().trim().max(500).optional(),
+        chosen: z.boolean().optional(),
+      }),
+    )
+    .max(10)
+    .optional(),
+  traceRef: z.string().trim().min(1).max(300).nullable().optional(),
+});
+export type OrgRecordDecisionInput = z.infer<
+  typeof OrgRecordDecisionInputSchema
+>;

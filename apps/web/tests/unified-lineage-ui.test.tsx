@@ -494,17 +494,20 @@ describe("Wave B-3 unified lineage & pending-review UI", () => {
     );
     expect(screen.getByTestId("work-item-detail-canvas").textContent).toContain("项目总管");
 
-    // Requester, owner, review policy select & origin thread link in TaskPropertiesInspector
-    expect(screen.getByTestId("work-detail-requester")).toHaveTextContent("叶繁华");
-    expect(screen.getByTestId("work-detail-owner")).toHaveTextContent("项目总管");
+    // Origin thread link stays directly accessible on inline props bar; requester/owner/review policy live in More panel
     const originLink = screen.getByTestId("work-detail-origin-thread-link");
     await user.click(originLink);
     expect(openOriginThread).toHaveBeenCalledWith(PROJECT.id, "thr-origin-1", {
       messageId: "msg-origin-1",
     });
 
+    await user.click(screen.getByTestId("work-detail-more-props-toggle"));
+    const morePanel = await screen.findByTestId("work-detail-more-props-panel");
+    expect(within(morePanel).getByTestId("work-detail-requester")).toHaveTextContent("叶繁华");
+    expect(within(morePanel).getByTestId("work-detail-owner")).toHaveTextContent("项目总管");
+
     // Switch reviewPolicy to auto_complete
-    await user.click(screen.getByTestId("work-detail-review-policy-select"));
+    await user.click(within(morePanel).getByTestId("work-detail-review-policy-select"));
     await user.click(await screen.findByRole("option", { name: "免审自动完成" }));
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith(
@@ -561,11 +564,11 @@ describe("Wave B-3 unified lineage & pending-review UI", () => {
       );
     });
 
-    // Multi-report artifacts render dynamically and open task_report in auxiliary panel
-    const artifactsSection = screen.getByTestId("work-detail-artifacts-section");
-    expect(artifactsSection.textContent).toContain("战斗实现报告");
-    expect(artifactsSection.textContent).toContain("QA 回归报告");
-    await user.click(screen.getByTestId("work-detail-artifact-report:sess-impl-1"));
+    // Multi-report process records render dynamically and open task_report in auxiliary panel
+    const processSection = screen.getByTestId("work-detail-process-records-section");
+    expect(processSection.textContent).toContain("战斗实现报告");
+    expect(processSection.textContent).toContain("QA 回归报告");
+    await user.click(screen.getByTestId("work-detail-process-record-report:sess-impl-1"));
     expect(openRightDockPane).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "task_report",

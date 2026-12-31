@@ -243,6 +243,7 @@ export interface MasterListGroupProps {
   label: string;
   count?: number | string;
   dotTone?: StatusDotTone;
+  leading?: ReactNode;
   defaultOpen?: boolean;
   open?: boolean;
   onToggle?: (nextOpen: boolean) => void;
@@ -256,6 +257,7 @@ export function MasterListGroup({
   label,
   count,
   dotTone,
+  leading,
   defaultOpen = true,
   open: controlledOpen,
   onToggle,
@@ -290,7 +292,7 @@ export function MasterListGroup({
             size="xs"
             className="shrink-0 text-[var(--faint-foreground)]"
           />
-          {dotTone ? <StatusDot tone={dotTone} size={6} /> : null}
+          {leading ? leading : dotTone ? <StatusDot tone={dotTone} size={6} /> : null}
           <span className="truncate">{label}</span>
           {count !== undefined ? (
             <span className="shrink-0 font-mono text-[11px] font-normal tabular-nums text-[var(--faint-foreground)]">

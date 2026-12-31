@@ -9,6 +9,7 @@ import {
   OrgExploreInputSchema,
   OrgMessageTicketInputSchema,
   OrgMessageTypeSchema,
+  OrgRecordDecisionInputSchema,
   OrgRetryTicketInputSchema,
   OrgStopTicketInputSchema,
   OrgSubmitWorkItemForReviewInputSchema,
@@ -906,6 +907,19 @@ export class GsorgToolExecutor {
             String(args.kind ?? "url") as "ticket" | "explore_plan" | "message" | "artifact" | "task_report" | "url" | "effect" | "thread",
             String(args.ref ?? ""),
             {},
+            { memberId: ctx.memberId, actorKind: "bot" },
+          ),
+        };
+      }
+      case "org_record_decision": {
+        this.assertPermission(ctx, "edit_items", toolName);
+        const parsed = OrgRecordDecisionInputSchema.parse(args);
+        const { itemId, ...decisionInput } = parsed;
+        return {
+          decision: this.workItemService.createWorkItemDecision(
+            ctx.projectId,
+            itemId,
+            decisionInput,
             { memberId: ctx.memberId, actorKind: "bot" },
           ),
         };

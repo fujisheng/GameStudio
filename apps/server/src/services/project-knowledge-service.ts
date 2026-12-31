@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   ProjectStructureManifestSchema,
+  type DocLinkedWorkItemSummary,
   type KnowledgeAdmissionScope,
   type KnowledgeAdmissionStatus,
   type KnowledgeCategory,
@@ -75,6 +76,7 @@ export interface ProjectKnowledgeItem extends KnowledgeItemRef {
   producedByJobId?: string | null;
   producedByRole?: string | null;
   producedByTitle?: string | null;
+  linkedWorkItems?: DocLinkedWorkItemSummary[];
 }
 
 export interface ExcludedKnowledgeCandidate {

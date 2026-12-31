@@ -15,10 +15,13 @@ import {
 
 export type { DocsBucketFilter, DocsPurifiedSortKey };
 
+export type DocsGroupMode = "type" | "task";
+
 export interface DocsCol2ProjectState {
   searchQuery: string;
   docsBucketFilter: DocsBucketFilter;
   docsSort: DocsPurifiedSortKey;
+  docsGroupMode: DocsGroupMode;
   wikiFilters: WikiFilterState;
   wikiActivePath: string | null;
   wikiSelectionNonce: number;
@@ -30,6 +33,7 @@ const EMPTY_PROJECT_STATE: DocsCol2ProjectState = Object.freeze({
   searchQuery: "",
   docsBucketFilter: "active",
   docsSort: "recommended",
+  docsGroupMode: "type",
   wikiFilters: Object.freeze({ ...DEFAULT_WIKI_FILTERS }) as WikiFilterState,
   wikiActivePath: null,
   wikiSelectionNonce: 0,
@@ -63,6 +67,7 @@ function createInitialProjectState(projectId: string): DocsCol2ProjectState {
     searchQuery: wikiFilters.query,
     docsBucketFilter,
     docsSort: toPurifiedDocsSort(wikiFilters.sortBy),
+    docsGroupMode: "type",
     wikiFilters,
     wikiActivePath,
     wikiSelectionNonce: 0,
@@ -293,6 +298,18 @@ export function setDocsSort(
       docsSort,
       wikiFilters: nextWikiFilters,
     };
+  });
+}
+
+export function setDocsGroupMode(
+  projectId: string | null | undefined,
+  docsGroupMode: DocsGroupMode,
+): void {
+  updateProjectState(projectId, (prev) => {
+    if (prev.docsGroupMode === docsGroupMode) {
+      return prev;
+    }
+    return { ...prev, docsGroupMode };
   });
 }
 

@@ -12,11 +12,11 @@ import {
 } from "../../../lib/v3/critical-path";
 import { formatWorkItemKey } from "../../../lib/v3/key-tasks";
 import { resolveWorkItemAssigneeDisplay } from "../../../lib/work-item-assignee";
-import { StudioIcon } from "../../icons";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
-import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
+import { StatusDot } from "../../ui/StatusDot";
 import { StudioSelect } from "../../ui/StudioSelect";
+import { TaskStatusRingIcon } from "../shared/TaskStatusRingIcon";
 
 export interface BoardDependencyViewProps {
   items: ReadonlyArray<WorkItem>;
@@ -37,17 +37,6 @@ const NODE_H = 84;
 const ROW_GAP = 22;
 const PAD_X = 32;
 const PAD_Y = 46;
-
-const STATUS_TONE: Record<string, StatusDotTone> = {
-  planned: "neutral",
-  in_progress: "info",
-  reviewing: "info",
-  needs_you: "warning",
-  blocked: "danger",
-  waiting: "neutral",
-  done: "success",
-  canceled: "neutral",
-};
 
 const STATUS_LABELS: Record<string, string> = {
   planned: "待办",
@@ -653,20 +642,12 @@ const statusLabel = STATUS_LABELS[statusKey] ?? item.status;
             >
               <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--gs-text-muted)]">
                 <span className="inline-flex min-w-0 items-center gap-1.5 font-mono tabular-nums">
-                  {item.status === "done" ? (
-                    <StudioIcon
-                      name="check-circle"
-                      size="xs"
-                      className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-                      aria-hidden
-                    />
-                  ) : (
-                    <StatusDot
-                      tone={STATUS_TONE[statusKey] ?? "neutral"}
-                      size={6}
-                      pulse={statusKey === "in_progress"}
-                    />
-                  )}
+                  <TaskStatusRingIcon
+                    status={statusKey}
+                    lifecycleStage={item.lifecycleStage}
+                    progress={item.effectiveProgress ?? item.progressPct}
+                    size={12}
+                  />
                   <span>{formatWorkItemKey(item)}</span>
                   {projectNameById?.get(item.projectId) ? (
                     <>
@@ -804,20 +785,12 @@ const statusLabel = STATUS_LABELS[statusKey] ?? item.status;
                     >
                       <div className="flex w-full items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                         <span className="inline-flex min-w-0 items-center gap-1.5 font-mono tabular-nums">
-                          {item.status === "done" ? (
-                            <StudioIcon
-                              name="check-circle"
-                              size="xs"
-                              className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-                              aria-hidden
-                            />
-                          ) : (
-                            <StatusDot
-                              tone={STATUS_TONE[statusKey] ?? "neutral"}
-                              size={6}
-                              pulse={statusKey === "in_progress"}
-                            />
-                          )}
+                          <TaskStatusRingIcon
+                            status={statusKey}
+                            lifecycleStage={item.lifecycleStage}
+                            progress={item.effectiveProgress ?? item.progressPct}
+                            size={12}
+                          />
                           <span>{formatWorkItemKey(item)}</span>
                           {projectNameById?.get(item.projectId) ? (
                             <>
@@ -1068,20 +1041,12 @@ const statusLabel = STATUS_LABELS[statusKey] ?? item.status;
                   >
                     <div className="flex w-full items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                       <span className="inline-flex min-w-0 items-center gap-1.5 font-mono tabular-nums">
-                        {item.status === "done" ? (
-                          <StudioIcon
-                            name="check-circle"
-                            size="xs"
-                            className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-                            aria-hidden
-                          />
-                        ) : (
-                          <StatusDot
-                            tone={STATUS_TONE[statusKey] ?? "neutral"}
-                            size={6}
-                            pulse={statusKey === "in_progress"}
-                          />
-                        )}
+                        <TaskStatusRingIcon
+                          status={statusKey}
+                          lifecycleStage={item.lifecycleStage}
+                          progress={item.effectiveProgress ?? item.progressPct}
+                          size={12}
+                        />
                         <span className="shrink-0">{formatWorkItemKey(item)}</span>
                         {projectNameById?.get(item.projectId) ? (
                           <>

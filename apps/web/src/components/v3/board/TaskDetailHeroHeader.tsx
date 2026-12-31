@@ -1,48 +1,33 @@
 import { useEffect, useState } from "react";
-import type { WorkItem, WorkItemStatus } from "@gamestudio/protocol";
+import {
+  TASK_ARCHETYPE_LABELS,
+  type TaskArchetype,
+  type TaskExceptionState,
+  type TaskLifecycleStage,
+  type WorkItem,
+} from "@gamestudio/protocol";
 import { formatWorkItemKey } from "../../../lib/v3/key-tasks";
-import { PriorityMicroText } from "../../board/WorkItemCard";
 import { RightDockUtilityCluster } from "../../right-dock";
 import { StudioIcon } from "../../icons";
 import { Button } from "../../ui/Button";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { Menu, type MenuItem } from "../../ui/Menu";
-import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
-
-const ITEM_TYPE_LABELS: Readonly<Record<string, string>> = {
-  milestone: "里程碑",
-  task: "任务",
-  bug: "缺陷",
-  subtask: "子任务",
-  epic: "史诗",
-  feature: "特性",
-  design: "策划",
-  art: "美术",
-  qa: "验收",
-  decision: "决策",
-  ops: "运维",
-  auto: "自动化",
-};
-
-const STATUS_TONE: Readonly<Record<WorkItemStatus, StatusDotTone>> = {
-  planned: "neutral",
-  in_progress: "info",
-  waiting: "neutral",
-  needs_you: "warning",
-  blocked: "danger",
-  done: "success",
-  canceled: "neutral",
-};
+import { TaskStatusRingIcon } from "../shared/TaskStatusRingIcon";
 
 export interface TaskDetailHeroHeaderProps {
   projectName: string;
-  showProjectContext: boolean;
+  showProjectContext?: boolean;
   item: WorkItem | null;
+  parentItem?: Pick<WorkItem, "id" | "number" | "title"> | null;
+  onSelectParentItem?: (parentId: string) => void;
+  taskArchetype?: TaskArchetype | null;
+  lifecycleStage?: TaskLifecycleStage | null;
+  exceptionState?: TaskExceptionState | null;
+  progress?: number | null;
   hideBackToBoard: boolean;
   backLabel: string;
   backTestId: string;
   onBackToBoard: () => void;
-  isExecutingPulse: boolean;
   isReviewing: boolean;
   hasSummaryEntry: boolean;
   onOpenSummary: () => void;
@@ -51,32 +36,32 @@ export interface TaskDetailHeroHeaderProps {
   onPrimaryAction: () => void;
   demotePrimaryCta: boolean;
   busy: boolean;
-  isBookmarked: boolean;
-  onToggleBookmark: () => void;
-  copiedLink: boolean;
-  onCopyLink: () => void;
   moreMenuOpen: boolean;
   onToggleMoreMenu: () => void;
   onCloseMoreMenu: () => void;
   moreMenuItems: MenuItem[];
   moreBtnRef: React.RefObject<HTMLButtonElement | null>;
-  showPropsToggle: boolean;
-  propsOpen: boolean;
-  onToggleProps: () => void;
 }
 
 /**
- * 紧凑 48px 顶部栏：仅承载面包屑、单一清晰主动作条与工具簇（空白区域保留拖拽）。
+ * 极简 48px 顶部栏：
+ * - 左侧：项目名 › [父任务 ›] WI-xxx + 轻量任务类型标签（轻量单点型隐藏）
+ * - 右侧：最多 1 枚清晰主 CTA + 可选汇总验收/退回修改 + ⋯ 菜单 + [◫] 辅助面板开关
  */
 export function TaskDetailHeroHeader({
   projectName,
-  showProjectContext,
+  showProjectContext: _showProjectContext,
   item,
+  parentItem,
+  onSelectParentItem,
+  taskArchetype,
+  lifecycleStage,
+  exceptionState,
+  progress,
   hideBackToBoard,
   backLabel,
   backTestId,
   onBackToBoard,
-  isExecutingPulse,
   isReviewing,
   hasSummaryEntry,
   onOpenSummary,
@@ -85,20 +70,23 @@ export function TaskDetailHeroHeader({
   onPrimaryAction,
   demotePrimaryCta,
   busy,
-  isBookmarked,
-  onToggleBookmark,
-  copiedLink,
-  onCopyLink,
   moreMenuOpen,
   onToggleMoreMenu,
   onCloseMoreMenu,
   moreMenuItems,
   moreBtnRef,
-  showPropsToggle,
-  propsOpen,
-  onToggleProps,
 }: TaskDetailHeroHeaderProps) {
-  const statusTone: StatusDotTone = item ? STATUS_TONE[item.status] : "neutral";
+  const ringStatus =
+    exceptionState === "blocked" || exceptionState === "failed"
+      ? "blocked"
+      : exceptionState === "canceled"
+        ? "cancelled"
+        : item?.status ?? "backlog";
+  const ringProgress = progress ?? item?.effectiveProgress ?? item?.progressPct ?? 0;
+  const archetypeLabel =
+    taskArchetype && taskArchetype !== "lightweight"
+      ? TASK_ARCHETYPE_LABELS[taskArchetype]
+      : null;
 
   return (
     <header
@@ -106,7 +94,7 @@ export function TaskDetailHeroHeader({
       data-v2-page-header="true"
       className="gs-v2-page-header gs-v5-col3-header flex h-[48px] shrink-0 items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-4"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2 overflow-hidden">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
         {!hideBackToBoard ? (
           <>
             <button
@@ -121,28 +109,58 @@ export function TaskDetailHeroHeader({
             <span aria-hidden="true" className="hidden sm:inline-flex gs-header-utility-divider" />
           </>
         ) : null}
-        <StatusDot tone={statusTone} size={7} pulse={isExecutingPulse} />
-        {showProjectContext ? (
+
+        <TaskStatusRingIcon
+          status={ringStatus}
+          lifecycleStage={lifecycleStage ?? item?.lifecycleStage}
+          progress={ringProgress}
+          size={14}
+        />
+
+        <span
+          data-testid="work-detail-project-context"
+          title={projectName}
+          className="hidden sm:inline max-w-[140px] shrink-0 truncate text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]"
+        >
+          {projectName}
+        </span>
+        <span aria-hidden="true" className="hidden sm:inline shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]">
+          ›
+        </span>
+
+        {parentItem ? (
           <>
-            <span
-              data-testid="work-detail-project-context"
-              title={projectName}
-              className="hidden sm:inline max-w-[120px] shrink-0 truncate text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]"
+            <button
+              type="button"
+              data-testid="work-detail-parent-crumb"
+              title={parentItem.title}
+              onClick={() => onSelectParentItem?.(parentItem.id)}
+              className="hidden md:inline-flex h-[24px] shrink-0 items-center rounded-[5px] border-0 bg-transparent px-1 font-mono text-[12px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
             >
-              {projectName}
-            </span>
-            <span aria-hidden="true" className="hidden sm:inline shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]">
-              /
+              {formatWorkItemKey(parentItem)}
+            </button>
+            <span aria-hidden="true" className="hidden md:inline shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]">
+              ›
             </span>
           </>
         ) : null}
-        <span className="shrink-0 font-mono text-[13px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+
+        <span className="shrink-0 font-mono text-[13px] tabular-nums text-[var(--foreground,var(--gs-text))]">
           {item ? formatWorkItemKey(item) : "—"}
         </span>
+
+        {archetypeLabel ? (
+          <span
+            data-testid="work-detail-header-archetype"
+            className="hidden sm:inline-flex shrink-0 items-center rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]"
+          >
+            {archetypeLabel}
+          </span>
+        ) : null}
       </div>
 
       <div className="flex shrink-0 items-center gap-1">
-        {isReviewing && hasSummaryEntry ? (
+        {hasSummaryEntry ? (
           <span className="hidden shrink-0 md:inline-flex">
             <Button
               variant="ghost"
@@ -182,36 +200,6 @@ export function TaskDetailHeroHeader({
           {primaryActionLabel}
         </Button>
 
-        <div className="hidden sm:inline-flex items-center gap-0.5">
-          <IconActionButton
-            icon="bookmark"
-            label={isBookmarked ? "取消收藏" : "收藏工作项"}
-            tooltip={isBookmarked ? "取消收藏" : "收藏工作项"}
-            testId="work-detail-bookmark-btn"
-            active={isBookmarked}
-            onClick={onToggleBookmark}
-          />
-          <IconActionButton
-            icon={copiedLink ? "check" : "link"}
-            label={copiedLink ? "已复制链接" : "复制分享链接"}
-            tooltip={copiedLink ? "已复制链接" : "复制分享链接"}
-            testId="work-detail-share-btn"
-            active={copiedLink}
-            onClick={onCopyLink}
-          />
-        </div>
-
-        {showPropsToggle ? (
-          <IconActionButton
-            icon="sliders"
-            label={propsOpen ? "收起任务属性" : "展开任务属性"}
-            tooltip={propsOpen ? "收起任务属性" : "任务属性"}
-            testId="work-detail-mobile-props-toggle"
-            active={propsOpen}
-            onClick={onToggleProps}
-          />
-        ) : null}
-
         <IconActionButton
           ref={moreBtnRef}
           icon="more-horizontal"
@@ -244,25 +232,15 @@ export function TaskDetailHeroHeader({
 
 export interface TaskDetailHeroTitleProps {
   item: WorkItem;
-  assigneeLabel: string;
-  updatedAtLabel: string;
-  isReviewing: boolean;
-  reviewSubmitterName?: string | null;
-  reviewSubmittedAtLabel?: string | null;
   onSaveTitle: (nextTitle: string) => Promise<void> | void;
   disabled?: boolean;
 }
 
 /**
- * 叙事主干大标题（22px）+ 克制的单行元数据锚点。
+ * 叙事主干大标题（22px 行内可编辑），独立容器承载，与无框属性行物理分离。
  */
 export function TaskDetailHeroTitle({
   item,
-  assigneeLabel,
-  updatedAtLabel,
-  isReviewing,
-  reviewSubmitterName,
-  reviewSubmittedAtLabel,
   onSaveTitle,
   disabled = false,
 }: TaskDetailHeroTitleProps) {
@@ -285,33 +263,7 @@ export function TaskDetailHeroTitle({
   };
 
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-        <PriorityMicroText priority={item.priority} />
-        <span className="font-mono tabular-nums">{formatWorkItemKey(item)}</span>
-        <span aria-hidden="true" className="opacity-50">·</span>
-        <span>{ITEM_TYPE_LABELS[item.itemType] ?? item.itemType}</span>
-        {item.phaseName ? (
-          <>
-            <span aria-hidden="true" className="opacity-50">·</span>
-            <span>{item.phaseName}</span>
-          </>
-        ) : null}
-        <span aria-hidden="true" className="opacity-50">·</span>
-        <span className="truncate">{assigneeLabel}</span>
-        <span aria-hidden="true" className="opacity-50">·</span>
-        <span className="tabular-nums">更新于 {updatedAtLabel}</span>
-        {isReviewing && reviewSubmitterName ? (
-          <>
-            <span aria-hidden="true" className="opacity-50">·</span>
-            <span className="text-[var(--info,var(--gs-info))]">
-              待审阅（{reviewSubmitterName}
-              {reviewSubmittedAtLabel ? ` · ${reviewSubmittedAtLabel}` : ""}）
-            </span>
-          </>
-        ) : null}
-      </div>
-
+    <div className="min-w-0">
       {editing ? (
         <input
           type="text"
