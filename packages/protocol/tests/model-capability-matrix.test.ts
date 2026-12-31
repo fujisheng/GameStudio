@@ -272,7 +272,7 @@ describe("v3.1 model capability matrix schemas & vocabularies", () => {
     expect(ExecutionModelSourceSchema.safeParse("model_pool_dispatch").success).toBe(true);
     expect(ExecutionModelSourceSchema.safeParse("pool_upward_borrow").success).toBe(true);
     expect(mapLegacyActivityToMatrixRequirements("ui_visual")).toEqual({
-      matrixRequired: ["coding", "vision"],
+      matrixRequired: ["coding"],
       metaRequired: ["tool_calling"],
       difficulty: "medium",
     });
@@ -414,21 +414,20 @@ describe("resolveModelPoolDispatch pure core & pool visibility", () => {
         },
       ],
     };
-    // [coding, text] + medium -> text does not drag coding down -> exact match
+    // Scheme B: soft coding/text difficulty never hard-blocks healthy general models
     const ok = resolveModelPoolDispatch(
       { phase: "initial", requiredTags: ["coding", "text"], difficulty: "medium" },
       { providers, modelPool: pool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
     );
     expect(ok.resolved).toBe(true);
-    expect(ok.selected?.effectiveTier).toBe("medium");
 
-    // [coding, video_generation] + high -> min(medium, high) = medium < high -> blocked
-    const blocked = resolveModelPoolDispatch(
+    // Physical video_generation is still admitted even if cell difficulty < high (no soft difficulty gate)
+    const videoAllowed = resolveModelPoolDispatch(
       { phase: "initial", requiredTags: ["coding", "video_generation"], difficulty: "high" },
       { providers, modelPool: pool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
     );
-    expect(blocked.resolved).toBe(false);
-    expect(blocked.skippedCandidates[0]?.reason).toBe("below_difficulty_floor");
+    expect(videoAllowed.resolved).toBe(true);
+    expect(videoAllowed.degradedFrom).toBeFalsy();
   });
 
   it("splits video_generation models by difficulty and obeys allowUpwardBorrow", () => {
@@ -436,13 +435,14 @@ describe("resolveModelPoolDispatch pure core & pool visibility", () => {
     providers[0]!.capabilities!.push("native_video_gen");
     const pool = makeDefaultPool();
 
+    // Scheme B: smart_tier respects rowIndex for physical media tasks without soft difficulty blocks
     const lowVid = resolveModelPoolDispatch(
       { phase: "initial", requiredTags: ["video_generation"], difficulty: "low" },
       { providers, modelPool: pool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
     );
     expect(lowVid.resolved).toBe(true);
-    expect(lowVid.selected?.modelId).toBe("gemini-2.5-flash");
-    expect(lowVid.selected?.poolRank).toBe(2);
+    expect(lowVid.selected?.modelId).toBe("gemini-2.5-pro");
+    expect(lowVid.selected?.poolRank).toBe(1);
     expect(lowVid.selected?.videoGenVia).toBe("cli_tool");
 
     const highVid = resolveModelPoolDispatch(
@@ -453,7 +453,7 @@ describe("resolveModelPoolDispatch pure core & pool visibility", () => {
     expect(highVid.selected?.modelId).toBe("gemini-2.5-pro");
     expect(highVid.selected?.poolRank).toBe(1);
 
-    const noBorrowMed = resolveModelPoolDispatch(
+    const noBorrowFlagIgnored = resolveModelPoolDispatch(
       {
         phase: "initial",
         requiredTags: ["video_generation"],
@@ -462,9 +462,8 @@ describe("resolveModelPoolDispatch pure core & pool visibility", () => {
       },
       { providers, modelPool: pool, policy: { ...DEFAULT_MODEL_FALLBACK_POLICY, allowUpwardTierBorrow: false } },
     );
-    expect(noBorrowMed.resolved).toBe(false);
-    expect(noBorrowMed.actionHint).toBe("enable_upward_borrow");
-    expect(noBorrowMed.skippedCandidates.some((s) => s.reason === "upward_borrow_disabled")).toBe(true);
+    expect(noBorrowFlagIgnored.resolved).toBe(true);
+    expect(noBorrowFlagIgnored.degradedFrom).toBeFalsy();
   });
 
   it("uses contextWindowK hard guard, preferredTags/long_context tie-break, and row order", () => {
@@ -515,13 +514,14 @@ describe("resolveModelPoolDispatch pure core & pool visibility", () => {
         },
       ],
     };
+    // Scheme B: strict rowIndex wins inside the same roleTier; soft preferredTags do not override user pool order
     const rowOrderWin = resolveModelPoolDispatch(
       { phase: "initial", requiredTags: ["text"], difficulty: "low" },
       { providers: makeMatrixProviders(), modelPool: pool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
     );
     expect(rowOrderWin.selected?.modelId).toBe("opencode-go/deepseek-flash");
 
-    const preferredTagWin = resolveModelPoolDispatch(
+    const stillRowOrderWin = resolveModelPoolDispatch(
       {
         phase: "initial",
         requiredTags: ["text"],
@@ -530,7 +530,7 @@ describe("resolveModelPoolDispatch pure core & pool visibility", () => {
       },
       { providers: makeMatrixProviders(), modelPool: pool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
     );
-    expect(preferredTagWin.selected?.modelId).toBe("gemini-2.5-flash");
+    expect(stillRowOrderWin.selected?.modelId).toBe("opencode-go/deepseek-flash");
   });
 
   it("never selects unselected models during cross_cli_same_model failover", () => {
@@ -552,7 +552,7 @@ describe("resolveModelPoolDispatch pure core & pool visibility", () => {
     expect(dec.resolved).toBe(true);
     expect(dec.selected?.providerId).toBe("antigravity");
     expect(dec.selected?.modelId).toBe("claude-opus-4");
-    expect(dec.selectionSource).toBe("matrix_exact_match");
+    expect(dec.selectionSource).toBe("model_pool_dispatch");
 
     // When opencode2/google-ai-plan/gemini-2.5-pro IS selected, F2 cross_cli_same_model wins
     const withCrossCli: ModelPoolConfig = {
@@ -588,6 +588,7 @@ describe("resolveModelPoolDispatch pure core & pool visibility", () => {
 
   it("relaxes heterogeneous review strictly within selected pool and bumps effort on high retry_escalate", () => {
     const pool = makeDefaultPool();
+    // Scheme B: tier-1 heterogeneous (diff CLI + diff family) prefers opencode2/deepseek-flash without requiring reasoning cell
     const rev = resolveModelPoolDispatch(
       {
         phase: "initial",
@@ -600,7 +601,7 @@ describe("resolveModelPoolDispatch pure core & pool visibility", () => {
       { providers: makeMatrixProviders(), modelPool: pool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
     );
     expect(rev.resolved).toBe(true);
-    expect(rev.selected?.modelId).toBe("claude-opus-4");
+    expect(rev.selected?.modelId).toBe("opencode-go/deepseek-flash");
 
     const bump = resolveModelPoolDispatch(
       {
@@ -620,7 +621,7 @@ describe("resolveModelPoolDispatch pure core & pool visibility", () => {
     expect(bump.selected?.effort).toBe("xhigh");
   });
 
-  it("supports opt-in matrix_downgrade_fallback with degradedFrom while keeping strict mode & hard media caps blocked", () => {
+  it("never hard-blocks healthy general models on soft difficulty and emits zero pseudo-degraded notices while keeping hard media admission strict", () => {
     const pool: ModelPoolConfig = {
       ...makeDefaultPool(),
       entries: [
@@ -632,42 +633,24 @@ describe("resolveModelPoolDispatch pure core & pool visibility", () => {
       ],
     };
 
-    // Default strict mode stays blocked
-    const strict = resolveModelPoolDispatch(
+    // Scheme B: healthy general model always executes with zero pseudo-degradation warning
+    const resolved = resolveModelPoolDispatch(
       { phase: "initial", requiredTags: ["reasoning"], difficulty: "high" },
       { providers: makeMatrixProviders(), modelPool: pool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
     );
-    expect(strict.resolved).toBe(false);
-    expect(strict.skippedCandidates.some((s) => s.reason === "below_difficulty_floor")).toBe(true);
+    expect(resolved.resolved).toBe(true);
+    expect(resolved.selectionSource).toBe("model_pool_dispatch");
+    expect(resolved.selected?.modelId).toBe("gemini-2.5-flash");
+    expect(resolved.degradedFrom).toBeFalsy();
 
-    // Opt-in downgrade selects best lower-difficulty match with structured degradedFrom notice
-    const downgraded = resolveModelPoolDispatch(
-      {
-        phase: "initial",
-        requiredTags: ["reasoning"],
-        difficulty: "high",
-        allowDifficultyDowngradeInPool: true,
-      },
-      { providers: makeMatrixProviders(), modelPool: pool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
-    );
-    expect(downgraded.resolved).toBe(true);
-    expect(downgraded.selectionSource).toBe("matrix_downgrade_fallback");
-    expect(downgraded.selected?.modelId).toBe("gemini-2.5-flash");
-    expect(downgraded.degradedFrom).toMatchObject({
-      effectiveProviderId: "antigravity",
-      effectiveModelId: "gemini-2.5-flash",
-      reasonCode: "matrix_downgrade_fallback",
-      capabilityLoss: ["difficulty:high->low"],
-    });
-
-    // Hard media capabilities never downgrade even when opt-in flag is true
-    const mediaPool: ModelPoolConfig = {
+    // Physical media models still require explicit image_generation/video_generation support
+    const textOnlyPool: ModelPoolConfig = {
       ...makeDefaultPool(),
       entries: [
         {
-          providerId: "antigravity",
-          modelId: "gemini-2.5-flash",
-          cells: { text: "low", image_generation: "low", video_generation: "low" },
+          providerId: "opencode2",
+          modelId: "opencode-go/deepseek-flash",
+          cells: { text: "low", coding: "low" },
         },
       ],
     };
@@ -681,7 +664,7 @@ describe("resolveModelPoolDispatch pure core & pool visibility", () => {
           difficulty: "high",
           allowDifficultyDowngradeInPool: true,
         },
-        { providers: imgProviders, modelPool: mediaPool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
+        { providers: imgProviders, modelPool: textOnlyPool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
       ).resolved,
     ).toBe(false);
     expect(
@@ -692,7 +675,7 @@ describe("resolveModelPoolDispatch pure core & pool visibility", () => {
           difficulty: "high",
           allowDifficultyDowngradeInPool: true,
         },
-        { providers: imgProviders, modelPool: mediaPool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
+        { providers: imgProviders, modelPool: textOnlyPool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
       ).resolved,
     ).toBe(false);
   });

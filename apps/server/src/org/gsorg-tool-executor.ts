@@ -188,9 +188,19 @@ export interface GsorgDispatchBridge {
   getSelectedModelPool?: () => {
     schemaVersion: number;
     mode: string;
+    dispatchStrategy?: string;
     entries: Array<{
+      priority?: number;
       providerId: string;
       modelId: string;
+      roleTier?: string;
+      freeTierLimited?: boolean;
+      supportedCapabilities?: {
+        vision: string;
+        imageGeneration: string;
+        videoGeneration: string;
+        generalAgent: boolean;
+      };
       cells: Record<string, string>;
       defaultEffort?: string | null;
     }>;
@@ -558,7 +568,7 @@ export class GsorgToolExecutor {
       }
       case "org_model_pool": {
         if (!this.dispatchBridge.getSelectedModelPool) {
-          return { schemaVersion: 3, mode: "matrix", entries: [] };
+          return { schemaVersion: 3, mode: "smart_tier", dispatchStrategy: "smart_tier", entries: [] };
         }
         return this.dispatchBridge.getSelectedModelPool();
       }

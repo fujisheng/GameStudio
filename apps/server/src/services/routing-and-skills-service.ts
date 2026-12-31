@@ -274,6 +274,7 @@ function mapDecisionSourceToModelSource(
       return "capability_pool_ladder";
     case "tier_upward_borrow":
       return "tier_upward_borrow";
+    case "model_pool_dispatch":
     case "matrix_exact_match":
     case "matrix_quality_bias":
     case "matrix_economy_fast":
@@ -425,16 +426,6 @@ export function resolveWorkerRouting(input: {
             : {}),
         },
         ...(explicitProvider || explicitModel ? { strictExplicitOverride: true } : {}),
-        ...(input.allowDifficultyDowngradeInPool !== undefined
-          ? { allowDifficultyDowngradeInPool: input.allowDifficultyDowngradeInPool }
-          : !explicitProvider && !explicitModel
-            ? { allowDifficultyDowngradeInPool: true }
-            : {}),
-        ...(input.allowSoftCapabilityFallbackInPool !== undefined
-          ? { allowSoftCapabilityFallbackInPool: input.allowSoftCapabilityFallbackInPool }
-          : !explicitProvider && !explicitModel
-            ? { allowSoftCapabilityFallbackInPool: true }
-            : {}),
         phase: isRetryEscalate ? "retry_escalate" : "initial",
         ...(curProv
           ? {

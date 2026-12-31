@@ -9,12 +9,19 @@ import {
   inferBuiltinModelProfile,
   inferEffectiveModelMeta,
   isModelSelectedInPool,
+  mapDispatchStrategyToLegacyBias,
+  mapLegacyBiasToDispatchStrategy,
   normalizeModelPoolConfig,
   parseModelDisplayMeta,
+  resolveEntryRoleTier,
+  resolveEntrySupportedCapabilities,
   resolveModelPoolDispatch,
+  syncPoolEntryLegacyCells,
+  type DispatchActivityId,
   type DispatchBias,
   type DispatchDecisionRecord,
   type DispatchSkipReason,
+  type DispatchStrategy,
   type MatrixColumnDef,
   type MatrixCoreCapability,
   type ModelCapabilityId,
@@ -23,6 +30,7 @@ import {
   type ModelPoolConfig,
   type ModelPoolDispatchProvider,
   type ModelPoolEntry,
+  type ModelRoleTier,
   type ProviderCapabilityId,
   type QuotaPoolCooldown,
   type TaskDifficulty,
@@ -106,6 +114,227 @@ export const DIFFICULTY_CELL_OPTIONS: ReadonlyArray<{
   { value: "high", shortLabel: "难", label: "困难", hint: "复杂架构与高难攻坚" },
 ];
 
+export const DISPATCH_STRATEGY_OPTIONS: ReadonlyArray<{
+  value: DispatchStrategy;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: "smart_tier",
+    label: "智能分档",
+    description: "按任务轻重优先匹配对应档位中排最前的健康模型，空缺时无缝按总优先级顺延",
+  },
+  {
+    value: "priority_order",
+    label: "顺序优先",
+    description: "支持当前任务所需能力后，严格按模型池 #1 → #N 拖拽顺序选用",
+  },
+  {
+    value: "quality_first",
+    label: "质量优先",
+    description: "优先选用「深度」档模型，其次「主力 / 自动」，同档位按优先级顺序决胜",
+  },
+];
+
+export const ROLE_TIER_LABELS: Readonly<Record<ModelRoleTier, string>> = {
+  deep: "深度",
+  primary: "主力",
+  light: "轻量",
+  auto: "自动",
+  media_only: "专用媒体",
+};
+
+export const ROLE_TIER_SELECT_OPTIONS: ReadonlyArray<{
+  value: Exclude<ModelRoleTier, "media_only">;
+  label: string;
+  hint: string;
+}> = [
+  { value: "deep", label: "深度", hint: "适合方案调研、架构权衡与高难攻坚" },
+  { value: "primary", label: "主力", hint: "适合日常编码、界面实现与评审" },
+  { value: "light", label: "轻量", hint: "适合主管日常回复与快捷摘要" },
+  { value: "auto", label: "自动", hint: "灵活参与各档位匹配，按池顺序优先" },
+];
+
+export interface ModelPoolTestScenario {
+  id: string;
+  label: string;
+  badge: string;
+  activity: DispatchActivityId;
+  difficulty: TaskDifficulty;
+  requiredTags?: ModelCapabilityId[];
+  hasImages?: boolean;
+  simulatePrimary429?: boolean;
+  respectPinnedCoordinator?: boolean;
+  description: string;
+}
+
+export const MODEL_POOL_TEST_SCENARIOS: ReadonlyArray<ModelPoolTestScenario> = [
+  {
+    id: "coord_daily",
+    label: "主管日常回复",
+    badge: "轻量",
+    activity: "dispatch_coordinate",
+    difficulty: "low",
+    respectPinnedCoordinator: true,
+    description: "验证日常对话、简短回复与固定主管模型命中顺序",
+  },
+  {
+    id: "explore_deep",
+    label: "方案调研与深度决策",
+    badge: "深度",
+    activity: "explore_decide",
+    difficulty: "high",
+    description: "即使深度档全部冷却或移除，仍无缝顺延至其他健康模型",
+  },
+  {
+    id: "frontend_no_img",
+    label: "纯前端改代码（无截图）",
+    badge: "主力",
+    activity: "ui_visual",
+    difficulty: "medium",
+    hasImages: false,
+    description: "无截图时不要求视觉能力，纯文本编码模型也可按优先级承接",
+  },
+  {
+    id: "ui_visual_img",
+    label: "带截图 UI 视觉盲审",
+    badge: "主力 · 视觉",
+    activity: "ui_visual",
+    difficulty: "medium",
+    hasImages: true,
+    description: "带图任务准确跳过无视觉模型，命中支持视觉的最靠前模型",
+  },
+  {
+    id: "image_gen",
+    label: "生成游戏立绘 / 原画",
+    badge: "图像生成",
+    activity: "image_create",
+    difficulty: "medium",
+    requiredTags: ["image_generation"],
+    description: "准确匹配支持图像生成（原生或 CLI）的模型",
+  },
+  {
+    id: "video_gen",
+    label: "生成宣传 / 过场视频",
+    badge: "视频生成",
+    activity: "image_create",
+    difficulty: "medium",
+    requiredTags: ["video_generation"],
+    description: "准确命中专用视频生成模型或带视频工具的模型",
+  },
+  {
+    id: "failover_429",
+    label: "高负载 429 限流容灾",
+    badge: "顺延",
+    activity: "code_build",
+    difficulty: "medium",
+    simulatePrimary429: true,
+    description: "模拟首位模型 429 冷却，实证自动顺延至池内下一顺位健康模型",
+  },
+];
+
+export function getEffectiveDispatchStrategy(pool: Pick<ModelPoolConfig, "dispatchStrategy" | "dispatchBias">): DispatchStrategy {
+  return pool.dispatchStrategy ?? mapLegacyBiasToDispatchStrategy(pool.dispatchBias);
+}
+
+export function setDispatchStrategy(
+  pool: ModelPoolConfig,
+  strategy: DispatchStrategy,
+): ModelPoolConfig {
+  return {
+    ...pool,
+    dispatchStrategy: strategy,
+    dispatchBias: mapDispatchStrategyToLegacyBias(strategy),
+  };
+}
+
+export function setEntryRoleTier(
+  pool: ModelPoolConfig,
+  providerId: string,
+  modelId: string,
+  roleTier: ModelRoleTier,
+  cliCapabilities: ReadonlyArray<ProviderCapabilityId> = [],
+): ModelPoolConfig {
+  const rowKey = makePoolRowKey(providerId, modelId);
+  return {
+    ...pool,
+    entries: pool.entries.map((entry) => {
+      if (makePoolRowKey(entry.providerId, entry.modelId) !== rowKey) return entry;
+      return syncPoolEntryLegacyCells({ ...entry, roleTier }, cliCapabilities);
+    }),
+  };
+}
+
+export function setEntryBinaryCapability(
+  pool: ModelPoolConfig,
+  providerId: string,
+  modelId: string,
+  capKey: "vision" | "imageGeneration" | "videoGeneration",
+  enabled: boolean,
+  cliCapabilities: ReadonlyArray<ProviderCapabilityId> = [],
+): ModelPoolConfig {
+  const rowKey = makePoolRowKey(providerId, modelId);
+  return {
+    ...pool,
+    entries: pool.entries.map((entry) => {
+      if (makePoolRowKey(entry.providerId, entry.modelId) !== rowKey) return entry;
+      const nextCaps = { ...(entry.capabilities ?? {}), [capKey]: enabled };
+      return syncPoolEntryLegacyCells({ ...entry, capabilities: nextCaps }, cliCapabilities);
+    }),
+  };
+}
+
+export function resetEntryBinaryCapabilities(
+  pool: ModelPoolConfig,
+  providerId: string,
+  modelId: string,
+  model: DiscoveredProviderModel,
+  cliCapabilities: ReadonlyArray<ProviderCapabilityId> = [],
+): ModelPoolConfig {
+  const rowKey = makePoolRowKey(providerId, modelId);
+  const rebuilt = buildDefaultMatrixEntry({ providerId, model, cliCapabilities });
+  return {
+    ...pool,
+    entries: pool.entries.map((entry) => {
+      if (makePoolRowKey(entry.providerId, entry.modelId) !== rowKey) return entry;
+      const next: ModelPoolEntry = {
+        providerId: entry.providerId,
+        modelId: entry.modelId,
+        cells: rebuilt.cells,
+        roleTier: resolveEntryRoleTier(entry),
+        ...(entry.defaultEffort !== undefined ? { defaultEffort: entry.defaultEffort } : {}),
+        ...(entry.meta ? { meta: entry.meta } : {}),
+        ...(entry.note !== undefined ? { note: entry.note } : {}),
+        ...(entry.addedAt !== undefined ? { addedAt: entry.addedAt } : {}),
+        ...(entry.freeTierLimited ?? entry.isFreeTierHint
+          ? { freeTierLimited: true, isFreeTierHint: true }
+          : {}),
+      };
+      return next;
+    }),
+  };
+}
+
+export function toggleEntryFreeTierLimited(
+  pool: ModelPoolConfig,
+  providerId: string,
+  modelId: string,
+  limited: boolean,
+): ModelPoolConfig {
+  const rowKey = makePoolRowKey(providerId, modelId);
+  return {
+    ...pool,
+    entries: pool.entries.map((entry) => {
+      if (makePoolRowKey(entry.providerId, entry.modelId) !== rowKey) return entry;
+      return {
+        ...entry,
+        freeTierLimited: limited,
+        isFreeTierHint: limited,
+      };
+    }),
+  };
+}
+
 export const DISPATCH_BIAS_OPTIONS: ReadonlyArray<{
   value: DispatchBias;
   label: string;
@@ -113,18 +342,18 @@ export const DISPATCH_BIAS_OPTIONS: ReadonlyArray<{
 }> = [
   {
     value: "balanced",
-    label: "均衡推荐",
-    description: "精准匹配目标难度带，同带内严格按矩阵行序决胜",
+    label: "智能分档",
+    description: "按任务轻重优先匹配对应档位中排最前的健康模型，空缺时自动顺延",
   },
   {
     value: "quality",
     label: "质量优先",
-    description: "中等任务优先选用高阶行，最大化复杂交付质量",
+    description: "优先选用「深度」档模型，同档位内按优先级顺序决胜",
   },
   {
     value: "economy",
-    label: "省流优先",
-    description: "同难度带内优先选用标记为轻量快速的模型",
+    label: "顺序优先",
+    description: "严格按模型池 #1 → #N 拖拽顺序选用可用模型",
   },
 ];
 
@@ -672,6 +901,9 @@ export function evaluateMatrixCellTransportStatus(input: {
 export function getShortSkipReasonLabel(reason: DispatchSkipReason, detail?: string): string {
   switch (reason) {
     case "missing_required_capability": {
+      if (detail?.includes("专用媒体")) {
+        return "专用媒体";
+      }
       const m = detail?.match(/「([^」]+)」/);
       if (m?.[1]) {
         const core = MATRIX_CORE_COLUMN_DEFS.find((c) => c.id === m[1]);
@@ -946,6 +1178,143 @@ export function formatMatrixRowSummaryForProviders(
   pool: ModelPoolConfig,
 ): DiscoveredProviderInfo[] {
   return filterProvidersToSelectedPool(providers, pool);
+}
+
+export function computeScenarioPreviewHighlight(input: {
+  modelPool: ModelPoolConfig;
+  providers: ReadonlyArray<ModelPoolDispatchProvider>;
+  policy: Partial<ModelFallbackPolicy>;
+  cooldowns?: ReadonlyArray<QuotaPoolCooldown>;
+  poolBufferExhaustedKeys?: ReadonlyArray<string>;
+  dailyBudgetExceeded?: boolean;
+  scenario: ModelPoolTestScenario;
+  extraCooledKeys?: ReadonlyArray<string>;
+}): {
+  decision: DispatchDecisionRecord;
+  baselinePrimaryPoolKey: string | null;
+  simulated429RowKey: string | null;
+  rowStateByKey: Map<string, MatrixRowPreviewState>;
+} {
+  const now = Date.now();
+  const baseCooled = new Set<string>(input.extraCooledKeys ?? []);
+  for (const cd of input.cooldowns ?? []) {
+    if (cd.cooldownUntil > now) baseCooled.add(cd.quotaPoolKey);
+  }
+  for (const key of input.poolBufferExhaustedKeys ?? []) {
+    baseCooled.add(key);
+  }
+  const s = input.scenario;
+  const pinned =
+    s.respectPinnedCoordinator && input.modelPool.pinnedCoordinator?.providerId && input.modelPool.pinnedCoordinator?.modelId
+      ? {
+          providerId: input.modelPool.pinnedCoordinator.providerId,
+          modelId: input.modelPool.pinnedCoordinator.modelId,
+          ...(input.modelPool.pinnedCoordinator.effort ? { effort: input.modelPool.pinnedCoordinator.effort } : {}),
+        }
+      : null;
+
+  const baseReq = {
+    activity: s.activity,
+    difficulty: s.difficulty,
+    ...(s.requiredTags && s.requiredTags.length > 0 ? { requiredTags: [...s.requiredTags] } : {}),
+    phase: "initial" as const,
+    contextHints: {
+      ...(s.hasImages ? { hasImages: true } : {}),
+      ...(pinned ? { explicitOverride: pinned } : {}),
+    },
+  };
+
+  const baseDecision = resolveModelPoolDispatch(baseReq, {
+    providers: input.providers,
+    modelPool: input.modelPool,
+    policy: input.policy,
+    cooledPoolKeys: baseCooled,
+    dailyBudgetExceeded: input.dailyBudgetExceeded,
+  });
+  const baselinePrimaryPoolKey = baseDecision.selected?.poolKey ?? null;
+  const simulated429RowKey =
+    s.simulatePrimary429 && baseDecision.selected
+      ? makePoolRowKey(baseDecision.selected.providerId, baseDecision.selected.modelId)
+      : null;
+
+  let decision = baseDecision;
+  if (s.simulatePrimary429 && baselinePrimaryPoolKey) {
+    const cooledWithPrimary = new Set(baseCooled);
+    cooledWithPrimary.add(baselinePrimaryPoolKey);
+    decision = resolveModelPoolDispatch(
+      {
+        ...baseReq,
+        phase: "quota_failover",
+        currentTarget: baseDecision.selected
+          ? {
+              providerId: baseDecision.selected.providerId,
+              modelId: baseDecision.selected.modelId,
+            }
+          : undefined,
+      },
+      {
+        providers: input.providers,
+        modelPool: input.modelPool,
+        policy: input.policy,
+        cooledPoolKeys: cooledWithPrimary,
+        dailyBudgetExceeded: input.dailyBudgetExceeded,
+      },
+    );
+  }
+
+  const rowStateByKey = new Map<string, MatrixRowPreviewState>();
+  if (decision.resolved && decision.selected) {
+    const primaryKey = makePoolRowKey(
+      decision.selected.providerId,
+      decision.selected.modelId,
+    );
+    rowStateByKey.set(primaryKey, {
+      kind: "primary",
+      rank: 1,
+      effectiveTier: decision.selected.effectiveTier,
+    });
+  }
+  decision.fallbackPreview.forEach((fb, idx) => {
+    const key = makePoolRowKey(fb.providerId, fb.modelId);
+    if (!rowStateByKey.has(key)) {
+      rowStateByKey.set(key, {
+        kind: "fallback",
+        rank: idx + 2,
+        effectiveTier: fb.effectiveTier,
+        selectionBand: fb.selectionBand,
+      });
+    }
+  });
+  for (const sk of decision.skippedCandidates) {
+    const key = makePoolRowKey(sk.providerId, sk.modelId);
+    if (!rowStateByKey.has(key)) {
+      rowStateByKey.set(key, {
+        kind: "skipped",
+        skipReason: sk.reason,
+        skipShortLabel: getShortSkipReasonLabel(sk.reason, sk.detail),
+        skipDetail: sk.detail,
+      });
+    }
+  }
+  for (const entry of input.modelPool.entries) {
+    const key = makePoolRowKey(entry.providerId, entry.modelId);
+    if (!rowStateByKey.has(key)) {
+      rowStateByKey.set(key, { kind: "idle" });
+    }
+  }
+
+  return { decision, baselinePrimaryPoolKey, simulated429RowKey, rowStateByKey };
+}
+
+export function resolveRowDisplayState(
+  entry: ModelPoolEntry,
+  cliCapabilities: ReadonlyArray<ProviderCapabilityId>,
+  model?: DiscoveredProviderModel | null,
+) {
+  const roleTier = resolveEntryRoleTier(entry);
+  const supported = resolveEntrySupportedCapabilities(entry, cliCapabilities, model);
+  const freeTierLimited = Boolean(entry.freeTierLimited ?? entry.isFreeTierHint);
+  return { roleTier, supported, freeTierLimited };
 }
 
 export { MATRIX_CORE_CAPABILITIES };

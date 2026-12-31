@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_MODEL_FALLBACK_POLICY } from "@gamestudio/protocol";
 import { App } from "../src/App";
 import { ModelEffortSelect } from "../src/components/settings/SettingsControls";
+import { selectStudioOption } from "./helpers/select-helper";
 
 function createProvidersFixture() {
   return [
@@ -399,17 +400,25 @@ describe("StudioSettingsView Layered CLI / Model / Effort Picker (TDD)", () => {
     expect(settingsView.querySelectorAll(".gs-effort-bars, .gs-effort-bar")).toHaveLength(0);
 
     // Open row more menu and click 默认推理强度
-    await user.click(await within(settingsView).findByTestId("matrix-row-more-0"));
-    const effortItem = await screen.findByTestId("matrix-row-menu-effort");
+    await waitFor(() => {
+      expect(settingsView.querySelector('[data-testid^="pool-row-menu-"]')).not.toBeNull();
+    });
+    const moreBtn = settingsView.querySelector('[data-testid^="pool-row-menu-"]') as HTMLElement;
+    await user.click(moreBtn);
+    const effortItem = await screen.findByTestId("pool-row-menu-effort");
     await user.click(effortItem);
-    const dialog = await screen.findByTestId("matrix-effort-dialog");
-    await user.click(within(dialog).getByTestId("matrix-effort-option-high"));
+    const dialog = await screen.findByTestId("pool-effort-dialog");
+    await selectStudioOption(
+      user,
+      within(dialog).getByTestId("pool-effort-select"),
+      "low",
+    );
 
     await waitFor(() => {
       expect(
         patchCalls.some((p) => {
           const pool = p.modelPool as { entries?: Array<{ defaultEffort?: string | null }> } | undefined;
-          return p.dispatchSchemaVersion === 3 && pool?.entries?.[0]?.defaultEffort === "high";
+          return p.dispatchSchemaVersion === 3 && pool?.entries?.[0]?.defaultEffort === "low";
         }),
       ).toBe(true);
     });

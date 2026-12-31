@@ -233,7 +233,8 @@ describe("Scheme B Web: causal cluster reorder, honest card header, real handoff
     expect(card).toHaveAttribute("data-card-status", "failed");
     expect(card.textContent).toContain("2 项失败");
     expect(card.textContent).not.toContain("阻塞中");
-    expect(screen.getByTestId("org-msg-degraded-tkt-1").textContent).toContain("降级");
+    // Scheme B: soft-capability fallback notice is suppressed (zero noisy yellow alert in chat)
+    expect(screen.queryByTestId("org-msg-degraded-tkt-1")).toBeNull();
 
     // Left button opens settings; right button opens real handoff modal (NOT openSettings)
     fireEvent.click(screen.getByTestId("org-msg-recovery-settings-cap-fail"));

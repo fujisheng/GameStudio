@@ -2,7 +2,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
-import { selectStudioOption } from "./helpers/select-helper";
 
 interface MockSettings {
   dispatcherAgent: string;
@@ -338,44 +337,42 @@ describe("StudioSettingsView Capability Dispatch Persistence & Refresh (TDD)", (
     render(<App />);
 
     const settingsView = await openDispatchSettings(user);
-    await user.click(within(settingsView).getByTestId("settings-global-dispatch-prefs-toggle"));
-    const biasSel = within(settingsView).getByTestId("settings-dispatch-bias-select");
-    await selectStudioOption(user, biasSel, "quality");
+    const qualityBtn = within(settingsView).getByTestId("dispatch-strategy-quality_first");
+    await user.click(qualityBtn);
 
     await waitFor(() => {
       expect(
         mock.patchCalls.some((p) => {
-          const pool = (p as { modelPool?: { dispatchBias?: string } }).modelPool;
-          return (p as { dispatchSchemaVersion?: number }).dispatchSchemaVersion === 3 && pool?.dispatchBias === "quality";
+          const pool = (p as { modelPool?: { dispatchStrategy?: string; dispatchBias?: string } }).modelPool;
+          return (p as { dispatchSchemaVersion?: number }).dispatchSchemaVersion === 3 && pool?.dispatchStrategy === "quality_first" && pool?.dispatchBias === "quality";
         }),
       ).toBe(true);
     });
-    expect(biasSel).toHaveAttribute("data-value", "quality");
+    expect(qualityBtn).toHaveAttribute("data-active", "true");
   });
 
-  it("Feature: persists matrix cell edit via PATCH v3 and retains value after refresh", async () => {
+  it("Feature: persists binary capability edit via PATCH v3 and retains value after refresh", async () => {
     const mock = installSettingsFetchMock(createInitialSettings());
     const user = userEvent.setup();
     render(<App />);
 
     const settingsView = await openDispatchSettings(user);
-    const cellBtn = await within(settingsView).findByTestId(
-      "matrix-cell-opencode2::opencode-go/glm-5.3-flash::coding",
+    const capsBtn = await within(settingsView).findByTestId(
+      "pool-caps-btn-opencode2::opencode-go/glm-5.3-flash",
     );
-    await user.click(cellBtn);
-    const popover = await screen.findByTestId("matrix-cell-popover");
-    await user.click(within(popover).getByTestId("matrix-cell-option-high"));
+    await user.click(capsBtn);
+    const popover = await screen.findByTestId("pool-caps-popover");
+    await user.click(within(popover).getByTestId("pool-cap-switch-vision"));
 
     await waitFor(() => {
       expect(
         mock.patchCalls.some((p) => {
-          const pool = (p as { modelPool?: { entries?: Array<{ modelId: string; cells: Record<string, string> }> } }).modelPool;
+          const pool = (p as { modelPool?: { entries?: Array<{ modelId: string; capabilities?: { vision?: boolean } }> } }).modelPool;
           const row = pool?.entries?.find((e) => e.modelId === "opencode-go/glm-5.3-flash");
-          return (p as { dispatchSchemaVersion?: number }).dispatchSchemaVersion === 3 && row?.cells?.coding === "high";
+          return (p as { dispatchSchemaVersion?: number }).dispatchSchemaVersion === 3 && row?.capabilities?.vision === true;
         }),
       ).toBe(true);
     });
-    expect(cellBtn).toHaveAttribute("data-tier", "high");
   });
 
   it("forces /api/runtime/status?refresh=1 on sidebar refresh and surfaces 未就绪 badge in ModelPickerModal", async () => {

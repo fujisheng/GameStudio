@@ -1554,15 +1554,15 @@ export function OrgMessageCard({
                               · {item.roleLabel}
                             </span>
                           ) : null}
-                          {degraded ? (
+                          {degraded &&
+                          degraded.reasonCode !== "matrix_soft_capability_fallback" &&
+                          degraded.reasonCode !== "explicit_override_soft_capability_bypass" ? (
                             <StudioTooltip content={degraded.reasonSummary}>
                               <span
                                 data-testid={`org-msg-degraded-${item.jobId}`}
                                 className="shrink-0 text-[11px] text-[var(--warning,var(--gs-warning))]"
                               >
-                                {degraded.reasonCode === "matrix_soft_capability_fallback"
-                                  ? "已池内降级"
-                                  : `降级自 ${degraded.requestedModelId || degraded.requestedProviderId}`}
+                                {`已切换自 ${degraded.requestedModelId || degraded.requestedProviderId}`}
                               </span>
                             </StudioTooltip>
                           ) : null}

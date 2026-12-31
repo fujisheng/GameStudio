@@ -410,7 +410,8 @@ export class PreflightChecker {
       ) {
         if (
           ticket.requiredCapabilities?.includes("image_generation") &&
-          !modelEntry.probedCapabilities.includes("image_generation")
+          !modelEntry.probedCapabilities.includes("image_generation") &&
+          !providerInfo.capabilities?.includes("native_image_gen")
         ) {
           return buildFailure(
             2,
@@ -420,7 +421,8 @@ export class PreflightChecker {
         }
         if (
           ticket.requiredCapabilities?.includes("video_generation") &&
-          !modelEntry.probedCapabilities.includes("video_generation")
+          !modelEntry.probedCapabilities.includes("video_generation") &&
+          !providerInfo.capabilities?.includes("native_video_gen")
         ) {
           return buildFailure(
             2,

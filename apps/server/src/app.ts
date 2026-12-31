@@ -14,7 +14,10 @@ import {
   ModelDegradationNoticeSchema,
   TokenEconomyModeSchema,
   isBotMemberKind,
+  mapLegacyBiasToDispatchStrategy,
   redactSensitiveText,
+  resolveEntryRoleTier,
+  resolveEntrySupportedCapabilities,
   resolveMemberRuntimePolicy,
   type BotReplyPolicy,
   type ServerToWebEvent,
@@ -1718,15 +1721,37 @@ export async function buildServer(
         },
         getSelectedModelPool: () => {
           const snap = schedulingOrchestrator.readSettingsSnapshot();
+          const cachedProviders = schedulingOrchestrator.driver.getCachedProviders?.() ?? [];
+          const strategy =
+            snap.modelPool.dispatchStrategy ??
+            mapLegacyBiasToDispatchStrategy(snap.modelPool.dispatchBias);
           return {
             schemaVersion: snap.dispatchSchemaVersion,
-            mode: snap.modelPool.dispatchBias,
-            entries: snap.modelPool.entries.map((entry) => ({
-              providerId: entry.providerId,
-              modelId: entry.modelId,
-              cells: { ...entry.cells },
-              ...(entry.defaultEffort ? { defaultEffort: entry.defaultEffort } : {}),
-            })),
+            mode: strategy,
+            dispatchStrategy: strategy,
+            entries: snap.modelPool.entries.map((entry, idx) => {
+              const prov = cachedProviders.find((p) => p.id === entry.providerId);
+              const provCaps = prov?.capabilities ?? [];
+              const modelMeta = prov?.models?.find(
+                (m) => m.id.toLowerCase() === entry.modelId.toLowerCase(),
+              );
+              const roleTier = resolveEntryRoleTier(entry);
+              const supportedCapabilities = resolveEntrySupportedCapabilities(
+                entry,
+                provCaps,
+                modelMeta ?? null,
+              );
+              return {
+                priority: idx + 1,
+                providerId: entry.providerId,
+                modelId: entry.modelId,
+                roleTier,
+                freeTierLimited: Boolean(entry.freeTierLimited ?? entry.isFreeTierHint),
+                supportedCapabilities,
+                cells: { ...entry.cells },
+                ...(entry.defaultEffort ? { defaultEffort: entry.defaultEffort } : {}),
+              };
+            }),
           };
         },
       },

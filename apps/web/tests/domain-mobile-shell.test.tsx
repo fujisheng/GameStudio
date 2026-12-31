@@ -889,12 +889,11 @@ describe("[item34-mobile-adaptation]", () => {
         const searchInput = await screen.findByTestId("model-picker-search");
         expect(searchInput.className).toContain("text-base");
         expect(searchInput.className).toContain("sm:text-[12px]");
-        expect(screen.getByTestId("matrix-mobile-list")).toBeInTheDocument();
-        const moveUp = screen.getByTestId("matrix-move-up-0");
-        expect(moveUp.className).toContain("gs-matrix-mobile-action");
+        expect(screen.getByTestId("model-pool-table")).toBeInTheDocument();
+        expect(screen.getByTestId("pool-move-up-codex::gpt-5.4")).toBeInTheDocument();
 
-        await user.click(screen.getByTestId("matrix-cell-codex::gpt-5.4::coding"));
-        expect(await screen.findByTestId("matrix-cell-action-sheet")).toBeInTheDocument();
+        await user.click(screen.getByTestId("pool-caps-btn-codex::gpt-5.4"));
+        expect(await screen.findByTestId("pool-caps-action-sheet")).toBeInTheDocument();
         } finally {
           Object.defineProperty(window, "innerWidth", { configurable: true, value: prevWidth });
           window.dispatchEvent(new Event("resize"));

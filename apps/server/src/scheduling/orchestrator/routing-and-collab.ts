@@ -42,6 +42,8 @@ import {
   normalizeOutputLanguage,
   normalizeProductDecisionCard,
   normalizeTaskTypeRoutingConfig,
+  resolveEntryRoleTier,
+  resolveEntrySupportedCapabilities,
   resolveLaneExecutionPolicy,
   resolveModelPoolDispatch,
   type BlindReviewResult,
@@ -882,7 +884,7 @@ export function validateDispatchTargetAndTags(
       return {
         ok: false,
         code: "MODEL_NOT_SELECTED",
-        message: `模型 '${targetLabel}' 不在已选「我的模型」矩阵中。当前已选模型：${selected.join(", ") || "(空)"}；核心能力列：${MATRIX_CORE_CAPABILITIES.join(", ")}`,
+        message: `模型 '${targetLabel}' 不在模型池中。当前已加入模型：${selected.join(", ") || "(空)"}`,
       };
     }
   }
@@ -1647,8 +1649,6 @@ export async function manualHandoffTicket(
         ...(ticket.requiredCapabilities && ticket.requiredCapabilities.length > 0
           ? { requiredCapabilities: ticket.requiredCapabilities }
           : {}),
-        allowDifficultyDowngradeInPool: true,
-        allowSoftCapabilityFallbackInPool: true,
         phase: "initial",
         contextHints: {
           ...(hasTicketImages ? { hasImages: true } : {}),
@@ -1657,7 +1657,7 @@ export async function manualHandoffTicket(
     });
     if (!decision.resolved || !decision.selected) {
       throw new ServiceError(
-        decision.reasonSummary || "当前能力矩阵无可用模型可执行自动交接",
+        decision.reasonSummary || "当前模型池无可用模型可执行自动交接",
         409,
         "NO_QUALIFIED_MODEL",
       );
@@ -1896,6 +1896,7 @@ export async function resolveBotTurnModelTarget(
   preferredProviderId: string | null;
   preferredModelId: string | null;
   preferredEffort: string | null;
+  modelTier?: "economy" | "standard" | "flagship";
 }): Promise<
   | {
       ok: true;
@@ -1919,24 +1920,34 @@ export async function resolveBotTurnModelTarget(
       modelEffort: prefEffort || null,
     };
   }
+  const hasMemberOrProjectPin = Boolean(prefProv && prefModel);
+  const pinnedCoord = !hasMemberOrProjectPin ? settings.modelPool.pinnedCoordinator ?? null : null;
+  const effProv = hasMemberOrProjectPin ? prefProv : pinnedCoord?.providerId?.trim() || prefProv;
+  const effModel = hasMemberOrProjectPin ? prefModel : pinnedCoord?.modelId?.trim() || "";
+  const effEffort = hasMemberOrProjectPin ? prefEffort : pinnedCoord?.effort?.trim() || prefEffort;
   const prefInPool =
-    Boolean(prefProv) &&
-    (prefModel
-      ? isModelSelectedInPool(settings.modelPool, prefProv, prefModel)
-      : isTargetAllowedByPool(settings.modelPool, prefProv, ""));
+    Boolean(effProv) &&
+    (effModel
+      ? isModelSelectedInPool(settings.modelPool, effProv, effModel)
+      : isTargetAllowedByPool(settings.modelPool, effProv, ""));
+  const difficulty: TaskDifficulty =
+    input.modelTier === "flagship"
+      ? "high"
+      : input.modelTier === "economy"
+        ? "low"
+        : "medium";
   const decision = await host.resolveCapabilityDispatch({
     settings,
     request: {
-      requiredTags: ["text", "tool_calling"],
-      difficulty: "low",
-      allowUpwardTierBorrow: true,
+      activity: "dispatch_coordinate",
+      difficulty,
       phase: "initial",
       contextHints: prefInPool
         ? {
             explicitOverride: {
-              providerId: prefProv,
-              ...(prefModel ? { modelId: prefModel } : {}),
-              ...(prefEffort ? { effort: prefEffort } : {}),
+              providerId: effProv,
+              ...(effModel ? { modelId: effModel } : {}),
+              ...(effEffort ? { effort: effEffort } : {}),
             },
           }
         : undefined,
@@ -1951,9 +1962,9 @@ export async function resolveBotTurnModelTarget(
     };
   }
   const fallbackUsed =
-    (Boolean(prefProv) || Boolean(prefModel)) &&
-    (decision.selected.providerId !== prefProv ||
-      (prefModel && decision.selected.modelId.toLowerCase() !== prefModel.toLowerCase()));
+    (Boolean(effProv) || Boolean(effModel)) &&
+    (decision.selected.providerId !== effProv ||
+      (effModel && decision.selected.modelId.toLowerCase() !== effModel.toLowerCase()));
   return {
     ok: true,
     providerId: decision.selected.providerId,
@@ -2052,7 +2063,7 @@ export function resolveEffectiveCoordinatorTarget(
       }
       const dec = resolveModelPoolDispatch(
         {
-          requiredTags: ["text", "tool_calling"],
+          activity: "dispatch_coordinate",
           difficulty: "medium",
           phase: "initial",
         },
@@ -2071,12 +2082,16 @@ export function resolveEffectiveCoordinatorTarget(
         };
       }
     }
-    const firstTextEntry = pool.entries.find((e) => e.cells.text !== undefined);
-    if (firstTextEntry) {
+    const firstGeneralEntry = pool.entries.find(
+      (e) =>
+        resolveEntryRoleTier(e) !== "media_only" &&
+        resolveEntrySupportedCapabilities(e).generalAgent,
+    );
+    if (firstGeneralEntry) {
       return {
-        providerId: firstTextEntry.providerId,
-        modelId: firstTextEntry.modelId,
-        modelEffort: firstTextEntry.defaultEffort ?? null,
+        providerId: firstGeneralEntry.providerId,
+        modelId: firstGeneralEntry.modelId,
+        modelEffort: firstGeneralEntry.defaultEffort ?? null,
       };
     }
     return {

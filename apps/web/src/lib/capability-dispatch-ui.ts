@@ -186,32 +186,33 @@ export const DISPATCH_SKIP_REASON_LABELS: Readonly<
   free_tier_blocked: "免费档已拦截",
   below_tier_floor: "低于档位底线",
   not_heterogeneous: "非异构模型",
-  not_in_pool: "未入选我的模型",
-  missing_required_capability: "矩阵未勾选所需能力",
-  below_difficulty_floor: "低于任务难度底线",
-  upward_borrow_disabled: "已关闭向上借档",
+  not_in_pool: "未加入模型池",
+  missing_required_capability: "不支持当前所需能力",
+  below_difficulty_floor: "档位偏低",
+  upward_borrow_disabled: "已跳过高档",
   context_window_too_small: "上下文窗口不足",
 };
 
 export const DISPATCH_SOURCE_LABELS: Readonly<
   Record<DispatchSelectionSource, string>
 > = {
-  explicit_override: "显式指定",
+  explicit_override: "手动指定",
   same_cli_same_model_pool: "同 CLI 换池接力",
   cross_cli_same_model: "跨 CLI 同款接力",
-  activity_preferred: "活动首选",
-  capability_pool_ladder: "能力梯队顺位",
-  tier_upward_borrow: "同能力向上借档",
-  auto_scored_catalog: "自动能力匹配",
-  stopped_no_qualified: "无合格候选（已止损）",
-  matrix_exact_match: "矩阵精准匹配",
-  matrix_upward_borrow: "矩阵向上借档",
-  matrix_quality_bias: "矩阵质量优先",
-  matrix_economy_fast: "矩阵省流优先",
-  matrix_retry_effort_bump: "矩阵重试升档",
-  matrix_downgrade_fallback: "矩阵可控降级",
-  matrix_soft_capability_fallback: "池内软能力降级",
-  stopped_matrix_empty: "我的模型矩阵为空",
+  activity_preferred: "场景首选",
+  capability_pool_ladder: "模型池顺位",
+  tier_upward_borrow: "高档顺延",
+  auto_scored_catalog: "自动匹配",
+  stopped_no_qualified: "暂无可用模型",
+  model_pool_dispatch: "模型池调度",
+  matrix_exact_match: "模型池调度",
+  matrix_upward_borrow: "模型池调度",
+  matrix_quality_bias: "质量优先",
+  matrix_economy_fast: "顺序优先",
+  matrix_retry_effort_bump: "重试升强度",
+  matrix_downgrade_fallback: "池内顺延",
+  matrix_soft_capability_fallback: "池内顺延",
+  stopped_matrix_empty: "模型池为空",
 };
 
 export function getModelCapabilityLabel(cap: ModelCapabilityId): string {
@@ -384,7 +385,7 @@ export function applyPresetToActivityRouting(
   return next;
 }
 
-/** 校验某条能力梯队中的候选目标是否满足最低档位与硬能力，返回中文风险提示或 null */
+/** 校验某条模型池中的候选目标是否满足多模态支持要求，返回中文风险提示或 null */
 export function evaluateLadderTargetWarning(
   poolKey: CapabilityPoolKey,
   target: PoolCandidateTarget,

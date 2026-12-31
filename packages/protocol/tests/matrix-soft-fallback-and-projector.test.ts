@@ -111,13 +111,11 @@ describe("Scheme B Protocol: matrix soft/hard capability stratification, pool-on
     );
 
     expect(decision.resolved).toBe(true);
-    expect(decision.selectionSource).toBe("matrix_soft_capability_fallback");
+    expect(decision.selectionSource).toBe("model_pool_dispatch");
     expect(decision.selected?.providerId).toBe("opencode");
     expect(decision.selected?.modelId).toBe("custom-coder");
     expect(decision.selected?.modelId).not.toBe("unselected-reasoner");
-    expect(decision.degradedFrom).toBeTruthy();
-    expect(decision.degradedFrom?.reasonCode).toBe("matrix_soft_capability_fallback");
-    expect(decision.degradedFrom?.capabilityLoss).toContain("reasoning");
+    expect(decision.degradedFrom).toBeFalsy();
     expect(decision.reasonSummary).not.toContain("已停止并保留现场");
   });
 
@@ -192,7 +190,7 @@ describe("Scheme B Protocol: matrix soft/hard capability stratification, pool-on
     expect(softExplicit.selectionSource).toBe("explicit_override");
     expect(softExplicit.selected?.providerId).toBe("opencode");
     expect(softExplicit.selected?.modelId).toBe("custom-coder");
-    expect(softExplicit.degradedFrom?.capabilityLoss).toContain("reasoning");
+    expect(softExplicit.degradedFrom).toBeFalsy();
 
     const hardExplicit = resolveModelPoolDispatch(
       {

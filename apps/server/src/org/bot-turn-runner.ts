@@ -11,11 +11,7 @@ import {
   isBotMemberKind,
   isGreetingOrSmalltalkMessage,
   isNoReplyResponse,
-  modelTierRank,
-  normalizeModelCatalogOverrides,
-  normalizeModelPoolConfig,
   redactSensitiveText,
-  resolveEffectiveModelCatalogEntry,
   type BotReplyPolicy,
   type BotTurn,
   type BotTurnActionRecord,
@@ -25,7 +21,6 @@ import {
   type BotTurnTriggerKind,
   type MemberRuntimeTokenPolicy,
   type MemberUsageSource,
-  type ModelTier,
   type OrgItemCostAttribution,
   type OrgMemberCostAttribution,
   type OrgProjectCostSummary,
@@ -92,116 +87,6 @@ export function classifyBotTurnModelTier(input: {
     return policy.complexDecisionTier;
   }
   return policy.coordinationDefaultTier;
-}
-
-function runtimeTierToCatalogTier(tier: RuntimeModelTier): ModelTier {
-  if (tier === "economy") return "low";
-  if (tier === "flagship") return "high";
-  return "medium";
-}
-
-/**
- * Picks a model from `studio_settings` matching the requested logical `RuntimeModelTier`.
- * Returns `null` when no model pool or tier override is configured.
- */
-export function selectTieredModelFromStudioSettings(
-  db: Database.Database,
-  desiredTier: RuntimeModelTier,
-  preferredProviderId?: string | null,
-): { providerId: string; modelId: string | null; modelTier: RuntimeModelTier } | null {
-  const row = db
-    .prepare(
-      `SELECT dispatch_schema_version, dispatcher_agent, model_pool_json,
-              model_catalog_overrides_json, tier_t1_model, tier_t2_model, tier_t3_model
-       FROM studio_settings
-       WHERE id = 'default'
-       LIMIT 1`,
-    )
-    .get() as
-    | {
-        dispatch_schema_version?: number;
-        dispatcher_agent?: string | null;
-        model_pool_json?: string | null;
-        model_catalog_overrides_json?: string | null;
-        tier_t1_model?: string | null;
-        tier_t2_model?: string | null;
-        tier_t3_model?: string | null;
-      }
-    | undefined;
-  if (!row) return null;
-
-  const targetTier = runtimeTierToCatalogTier(desiredTier);
-  const targetRank = modelTierRank(targetTier);
-  const prefProv = preferredProviderId?.trim() || row.dispatcher_agent?.trim() || "";
-
-  if (row.dispatch_schema_version === 3 && row.model_pool_json) {
-    const pool = normalizeModelPoolConfig(parseJson<unknown>(row.model_pool_json, {}));
-    const overrides = normalizeModelCatalogOverrides(
-      parseJson<unknown>(row.model_catalog_overrides_json ?? "{}", {}),
-    );
-    const entries = pool.entries;
-    if (entries.length > 0) {
-      const scored = entries.map((entry) => {
-        const overrideKey = `${entry.providerId}::${entry.modelId}`;
-        const eff = resolveEffectiveModelCatalogEntry({
-          providerId: entry.providerId,
-          model: { id: entry.modelId, name: entry.modelId },
-          poolId: "default",
-          cliCapabilities: [],
-          override: overrides[overrideKey] ?? null,
-        });
-        const cellValues = Object.values(entry.cells ?? {});
-        const cellTier: ModelTier = cellValues.includes("high")
-          ? "high"
-          : cellValues.includes("medium")
-            ? "medium"
-            : cellValues.includes("low")
-              ? "low"
-              : eff.defaultTier;
-        const effectiveTier = cellValues.length > 0 ? cellTier : eff.defaultTier;
-        const rank = modelTierRank(effectiveTier);
-        const exactMatch = rank === targetRank ? 0 : 1;
-        const upwardDistance = rank >= targetRank ? rank - targetRank : 10 + (targetRank - rank);
-        const providerBonus = prefProv && entry.providerId === prefProv ? 0 : 1;
-        const freePenalty = eff.defaultTier === "free" ? 5 : 0;
-        const hasCoordTag =
-          entry.cells && ("text" in entry.cells || "tool_calling" in entry.cells) ? 0 : 1;
-        return {
-          entry,
-          key: [hasCoordTag, exactMatch, freePenalty, upwardDistance, providerBonus],
-        };
-      });
-      scored.sort((a, b) => {
-        for (let i = 0; i < a.key.length; i += 1) {
-          if (a.key[i]! !== b.key[i]!) return a.key[i]! - b.key[i]!;
-        }
-        return a.entry.modelId.localeCompare(b.entry.modelId);
-      });
-      const best = scored[0]?.entry;
-      if (best) {
-        return {
-          providerId: best.providerId,
-          modelId: best.modelId,
-          modelTier: desiredTier,
-        };
-      }
-    }
-  }
-
-  const legacyModel =
-    desiredTier === "economy"
-      ? row.tier_t1_model?.trim()
-      : desiredTier === "flagship"
-        ? row.tier_t3_model?.trim()
-        : row.tier_t2_model?.trim();
-  if (legacyModel) {
-    return {
-      providerId: prefProv || "opencode2",
-      modelId: legacyModel,
-      modelTier: desiredTier,
-    };
-  }
-  return null;
 }
 
 // ==================== BotDriver Abstraction ====================
@@ -2296,17 +2181,10 @@ export class BotTurnRunner {
       }
 
       const hasExplicitPin = Boolean(explicitMemberModel || explicitProjectModel);
-      const tieredSelection = hasExplicitPin
-        ? null
-        : selectTieredModelFromStudioSettings(
-            this.db,
-            modelTier,
-            explicitMemberProvider,
-          );
       const preferredProviderForTurn =
-        explicitMemberProvider ?? explicitProjectProvider ?? tieredSelection?.providerId ?? null;
+        explicitMemberProvider ?? explicitProjectProvider ?? null;
       const preferredModelForTurn =
-        explicitMemberModel ?? explicitProjectModel ?? tieredSelection?.modelId ?? null;
+        explicitMemberModel ?? explicitProjectModel ?? null;
       const preferredEffortForTurn = explicitMemberEffort;
 
       const resolvedModel = this.options.resolveBotModelTarget

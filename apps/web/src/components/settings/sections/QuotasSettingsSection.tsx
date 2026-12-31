@@ -800,8 +800,8 @@ export function QuotasSettingsSection({
           </SettingsRow>
 
           <SettingsRow
-            label="能力矩阵与调度偏好"
-            hint="难度底线、向上借档、同款跨 CLI 接力、连续 429 冷却及固定总控已收口至「CLI 与模型」"
+            label="模型池与调度"
+            hint="调度策略、限额自动顺延接力与固定项目主管模型已收口至「CLI 与模型」"
           >
             <Button
               variant="ghost"
@@ -812,7 +812,7 @@ export function QuotasSettingsSection({
                 onNavigateSection("models", "settings-capability-matrix-section")
               }
             >
-              前往能力矩阵与调度偏好
+              前往模型池与调度
             </Button>
           </SettingsRow>
         </SettingsSection>

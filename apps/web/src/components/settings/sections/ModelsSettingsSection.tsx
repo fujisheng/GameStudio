@@ -27,7 +27,6 @@ export function ModelsSettingsSection({
     setModelFallbackPolicy,
     effectiveCatalog,
     effectiveCooldowns,
-    serverDraftRef,
     commitModelPoolChange,
     commitServerDraftPatch,
   } = useStudioServerSettings({
@@ -38,7 +37,7 @@ export function ModelsSettingsSection({
   });
 
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
-  const [matrixSandboxOpen, setMatrixSandboxOpen] = useState(false);
+  const [matrixSandboxOpen, setMatrixSandboxOpen] = useState(true);
 
   useLayoutEffect(() => {
     if (!onHeaderActionsChange) return;
@@ -48,7 +47,7 @@ export function ModelsSettingsSection({
           {modelPool.entries.length > 0 && (
             <IconActionButton
               icon="sliders"
-              label="试测选模"
+              label="试测调度"
               active={matrixSandboxOpen}
               size="md"
               testId="settings-matrix-sandbox-toggle"
@@ -63,7 +62,7 @@ export function ModelsSettingsSection({
             testId="settings-open-model-picker"
             onClick={() => setModelPickerOpen(true)}
           >
-            选择模型
+            添加模型
           </Button>
         </div>
       ),
@@ -72,7 +71,7 @@ export function ModelsSettingsSection({
           {modelPool.entries.length > 0 && (
             <IconActionButton
               icon="sliders"
-              label="试测选模"
+              label="试测调度"
               active={matrixSandboxOpen}
               size="md"
               onClick={() => setMatrixSandboxOpen((prev) => !prev)}
@@ -85,7 +84,7 @@ export function ModelsSettingsSection({
             disabled={!canManage}
             onClick={() => setModelPickerOpen(true)}
           >
-            选择模型
+            添加模型
           </Button>
         </div>
       ),
@@ -156,14 +155,6 @@ export function ModelsSettingsSection({
             sandboxOpen={matrixSandboxOpen}
             onChangeModelPool={commitModelPoolChange}
             onOpenPicker={() => setModelPickerOpen(true)}
-            onEnableUpwardBorrow={() => {
-              const next = {
-                ...serverDraftRef.current.modelFallbackPolicy,
-                allowUpwardTierBorrow: true,
-              };
-              setModelFallbackPolicy(next);
-              commitServerDraftPatch({ modelFallbackPolicy: next });
-            }}
           />
 
           <GlobalDispatchPreferencesSection

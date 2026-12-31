@@ -1803,7 +1803,7 @@ describe("[r7-track2-settings-reorg]", () => {
       );
 
       expect(SETTINGS_SECTION_BY_ID.models.label).toBe("CLI 与模型");
-      expect(SETTINGS_SECTION_BY_ID.models.description).toContain("能力矩阵");
+      expect(SETTINGS_SECTION_BY_ID.models.description).toContain("模型池");
 
       expect(normalizeSettingsSection("members")).toBe("templates");
       expect(normalizeSettingsSection("member_templates")).toBe("templates");

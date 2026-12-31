@@ -34,7 +34,6 @@ import { WorktreeManager } from "../src/scheduling/worktree-manager.js";
 import {
   AcpBotDriver,
   classifyBotTurnModelTier,
-  selectTieredModelFromStudioSettings,
   type BotDriver,
   type BotDriverTurnRequest,
   type BotDriverTurnResult,
@@ -1107,8 +1106,6 @@ describe("P1-2: Member Resident Single-Brain Runtime, Strict Sandbox, Real Meter
         }),
         now,
       );
-    expect(selectTieredModelFromStudioSettings(server.db, "economy", "opencode2")?.modelId).toBe("flash-lite-eco");
-    expect(selectTieredModelFromStudioSettings(server.db, "standard", "opencode2")?.modelId).toBe("sonnet-std");
 
     // Seed a supervisor mission & dynamic group linked to mission
     server.db
