@@ -279,6 +279,7 @@ function mapDecisionSourceToModelSource(
     case "matrix_economy_fast":
     case "matrix_retry_effort_bump":
     case "matrix_downgrade_fallback":
+    case "matrix_soft_capability_fallback":
       return "model_pool_dispatch";
     case "matrix_upward_borrow":
       return "pool_upward_borrow";
@@ -316,6 +317,7 @@ export function resolveWorkerRouting(input: {
   explicitProviderId?: string | null;
   explicitModelId?: string | null;
   allowDifficultyDowngradeInPool?: boolean;
+  allowSoftCapabilityFallbackInPool?: boolean;
   explicitEffort?: string | null;
   settings: WorkerRoutingSettingsLike;
   forceEscalate?: boolean;
@@ -415,7 +417,7 @@ export function resolveWorkerRouting(input: {
           ...(explicitProvider || explicitModel
             ? {
                 explicitOverride: {
-                  providerId: explicitProvider || curProv,
+                  providerId: explicitProvider || (explicitModel ? "" : curProv),
                   modelId: explicitModel,
                   ...(explicitEffort ? { effort: explicitEffort } : {}),
                 },
@@ -427,6 +429,11 @@ export function resolveWorkerRouting(input: {
           ? { allowDifficultyDowngradeInPool: input.allowDifficultyDowngradeInPool }
           : !explicitProvider && !explicitModel
             ? { allowDifficultyDowngradeInPool: true }
+            : {}),
+        ...(input.allowSoftCapabilityFallbackInPool !== undefined
+          ? { allowSoftCapabilityFallbackInPool: input.allowSoftCapabilityFallbackInPool }
+          : !explicitProvider && !explicitModel
+            ? { allowSoftCapabilityFallbackInPool: true }
             : {}),
         phase: isRetryEscalate ? "retry_escalate" : "initial",
         ...(curProv
@@ -491,10 +498,10 @@ export function resolveWorkerRouting(input: {
       taskDifficulty: decision.effectiveRequirement.difficulty,
       requiredCapabilities: decision.effectiveRequirement.requiredCapabilities,
       providerId: explicitProvider || defaultProvider,
-      modelId: null,
-      modelEffort: null,
+      modelId: explicitProvider || explicitModel ? (explicitModel || null) : null,
+      modelEffort: explicitProvider || explicitModel ? (explicitEffort || null) : null,
       modelTier: tierResolution.tier,
-      modelSource: "model_pool_dispatch",
+      modelSource: explicitProvider || explicitModel ? "explicit" : "model_pool_dispatch",
       ruleMatched: false,
       dispatchDecision: decision,
       resolved: false,

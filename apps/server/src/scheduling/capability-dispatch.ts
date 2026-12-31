@@ -806,7 +806,7 @@ export class CapabilityDispatchResolver {
       return {
         resolved: false,
         selectionSource: "stopped_no_qualified",
-        reasonSummary: "当前设置已禁用额度上限自动回退，已停止并保留现场。",
+        reasonSummary: "当前设置已禁用额度上限自动回退，已停止调度。",
         effectiveRequirement,
         fallbackPreview: [],
         skippedCandidates: [],
@@ -1375,6 +1375,7 @@ export class CapabilityDispatchResolver {
         matrix_economy_fast: "省流轻量优先",
         matrix_retry_effort_bump: "高难重试升强度",
         matrix_downgrade_fallback: "矩阵池内可控降级",
+        matrix_soft_capability_fallback: "池内软能力降级",
         stopped_matrix_empty: "尚未选择模型",
       };
 

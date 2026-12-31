@@ -689,6 +689,10 @@ export class BotTurnRunner {
     return this.missionService;
   }
 
+  getGsorgToolExecutor(): GsorgToolExecutor {
+    return this.gsorgExecutor;
+  }
+
   private resolveTurnMissionId(input: {
     projectId?: string;
     explicitMissionId?: string | null;
@@ -750,6 +754,13 @@ export class BotTurnRunner {
     return null;
   }
 
+  private hasActiveTurnForMission(missionId: string): boolean {
+    for (const rec of this.activeRecorders.values()) {
+      if (rec.getMissionId() === missionId) return true;
+    }
+    return false;
+  }
+
   private settleUnboundOpenMissionOnTurnEnd(
     projectId: string,
     missionId: string | null,
@@ -760,7 +771,14 @@ export class BotTurnRunner {
   ): void {
     if (!missionId || getOrgScopedTables(projectId).isGlobal) return;
     const mission = this.missionService.getMission(projectId, missionId);
-    if (!mission || mission.status !== "open") return;
+    if (!mission) return;
+    if (mission.status !== "open") {
+      this.missionService.syncMissionOperationalStatus(projectId, missionId, {
+        hasRunningBotTurn: false,
+        now: endedAt,
+      });
+      return;
+    }
     const ticketCount = (
       this.db
         .prepare(
@@ -803,6 +821,10 @@ export class BotTurnRunner {
       pendingDecisionCount > 0
     ) {
       this.missionService.updateMissionStatus(projectId, missionId, "in_progress", {
+        now: endedAt,
+      });
+      this.missionService.syncMissionOperationalStatus(projectId, missionId, {
+        hasRunningBotTurn: false,
         now: endedAt,
       });
       return;
@@ -3138,6 +3160,15 @@ export class BotTurnRunner {
         }
       | undefined;
     if (!row) return;
+    if (row.mission_id) {
+      try {
+        this.missionService.syncMissionOperationalStatus(row.project_id, row.mission_id, {
+          hasRunningBotTurn: this.hasActiveTurnForMission(row.mission_id),
+        });
+      } catch {
+        // Non-fatal: mission status sync must never break ticket callbacks
+      }
+    }
     if (row.session_purpose === "ad_hoc" && !row.item_id) return;
 
     const isWakeStatus =

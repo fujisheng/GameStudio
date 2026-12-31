@@ -4,6 +4,7 @@ import {
   ExecutionTelemetrySchema,
   countExecutionBuckets,
   deriveExecutionPhaseFromLegacy,
+  projectMissionOperationalStatus,
   type ExecutionPhase,
 } from "@gamestudio/protocol";
 import type { ExecutionTelemetryTracker } from "./execution-telemetry-tracker.js";
@@ -13,6 +14,7 @@ export interface StateReconciliationResult {
   repairedDispatchProjectIds: string[];
   repairedRequesterItemIds: string[];
   repairedProgressItemIds: string[];
+  repairedMissionIds: string[];
   totalRepairedCount: number;
 }
 
@@ -141,7 +143,7 @@ function resolveHumanRequesterForOriginMessage(
 function fallbackSyncProjectThreadState(db: Database.Database, projectId: string, now: number): void {
   const rows = db
     .prepare(
-      `SELECT status, execution_phase, execution_telemetry_json, error_category, retained_reason
+      `SELECT status, execution_phase, execution_telemetry_json, error_category, retained_reason, worktree_path
        FROM scheduling_tickets
        WHERE project_id = ? AND archived_at IS NULL`,
     )
@@ -151,6 +153,7 @@ function fallbackSyncProjectThreadState(db: Database.Database, projectId: string
     execution_telemetry_json: string | null;
     error_category: string | null;
     retained_reason: string | null;
+    worktree_path: string | null;
   }>;
 
   const phases = rows.map((row) => {
@@ -185,7 +188,14 @@ function fallbackSyncProjectThreadState(db: Database.Database, projectId: string
     digest = `${buckets.running} 个工单正在后台推进`;
   } else if (buckets.failed > 0) {
     status = "error";
-    digest = "部分工单受阻，已保留现场工作区";
+    const hasRetainedWorktree = rows.some(
+      (r) =>
+        Boolean(r.worktree_path?.trim()) &&
+        ["failed", "blocked", "merge_blocked"].includes(String(r.status).toLowerCase()),
+    );
+    digest = hasRetainedWorktree
+      ? "部分工单受阻，已保留现场工作区"
+      : "工单执行失败，等待调整模型或重试";
   } else if (buckets.queued > 0 || buckets.retrying > 0) {
     status = "idle";
     digest = `${buckets.queued + buckets.retrying} 个工单等待调度/重试`;
@@ -214,6 +224,7 @@ export function reconcileChatAndTaskRuntimeState(
     repairedDispatchProjectIds: [],
     repairedRequesterItemIds: [],
     repairedProgressItemIds: [],
+    repairedMissionIds: [],
     totalRepairedCount: 0,
   };
   const { db } = deps;
@@ -460,10 +471,51 @@ export function reconcileChatAndTaskRuntimeState(
     }
   }
 
+  // 5. Repair supervisor_missions whose operational status drifted from linked tickets
+  if (tableExists(db, "supervisor_missions") && tableExists(db, "scheduling_tickets")) {
+    try {
+      const candidateMissions = db
+        .prepare(
+          `SELECT id, status FROM supervisor_missions
+           WHERE status IN ('open', 'in_progress', 'blocked')`,
+        )
+        .all() as Array<{ id: string; status: string }>;
+      const selectMissionTickets = db.prepare(
+        `SELECT status FROM scheduling_tickets
+         WHERE mission_id = ? AND archived_at IS NULL`,
+      );
+      const updateMissionStmt = db.prepare(
+        `UPDATE supervisor_missions
+         SET status = ?, updated_at = ?
+         WHERE id = ? AND status = ?`,
+      );
+      db.transaction(() => {
+        for (const m of candidateMissions) {
+          const tickets = selectMissionTickets.all(m.id) as Array<{ status: string }>;
+          if (tickets.length === 0) continue;
+          const nextStatus = projectMissionOperationalStatus({
+            currentStatus: m.status,
+            tickets,
+            hasRunningBotTurn: false,
+          });
+          if (nextStatus !== m.status) {
+            const info = updateMissionStmt.run(nextStatus, now, m.id, m.status);
+            if (info.changes > 0) {
+              result.repairedMissionIds.push(m.id);
+            }
+          }
+        }
+      })();
+    } catch {
+      // ignore stripped schemas
+    }
+  }
+
   result.totalRepairedCount =
     result.repairedTicketIds.length +
     result.repairedDispatchProjectIds.length +
     result.repairedRequesterItemIds.length +
-    result.repairedProgressItemIds.length;
+    result.repairedProgressItemIds.length +
+    result.repairedMissionIds.length;
   return result;
 }

@@ -1297,8 +1297,11 @@ export class SchedulingOrchestrator {
   insertDispatchMessage(...args: Parameters<typeof projections.insertDispatchMessage> extends [unknown, ...infer R] ? R : never) {
     return projections.insertDispatchMessage(this, ...args);
   }
-  syncTicketProjection(ticketId: string): void {
-    return projections.syncTicketProjection(this, ticketId);
+  syncTicketProjection(
+    ticketId: string,
+    opts?: { botTurnId?: string | null; triggerMessageId?: string | null },
+  ): void {
+    return projections.syncTicketProjection(this, ticketId, opts);
   }
   syncProjectThreadState(projectId: string): void {
     return projections.syncProjectThreadState(this, projectId);

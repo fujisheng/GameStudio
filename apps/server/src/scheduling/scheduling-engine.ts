@@ -2786,11 +2786,13 @@ export class SchedulingEngine {
       modelId: string;
       modelEffort?: string | null;
       modelTier?: ModelTier;
+      modelSource?: ExecutionModelSource;
       taskType?: SchedulingTaskType;
       activityId?: DispatchActivityId;
       taskDifficulty?: TaskDifficulty;
       requiredCapabilities?: ModelCapabilityId[];
       dispatchDecision?: DispatchDecisionRecord | null;
+      clearDispatchDecision?: boolean;
       reason: string;
       isCrossCliHandoff: boolean;
       handoffInteractionId?: string;
@@ -2874,11 +2876,13 @@ export class SchedulingEngine {
            SET status = 'queued', active_assignment_id = ?,
                provider_id = ?, model_id = ?, model_effort = ?,
                model_tier = COALESCE(?, model_tier),
+               model_source = COALESCE(?, model_source),
                task_type = COALESCE(?, task_type),
                activity_id = COALESCE(?, activity_id),
                task_difficulty = COALESCE(?, task_difficulty),
                required_capabilities_json = COALESCE(?, required_capabilities_json),
-               dispatch_decision_json = COALESCE(?, dispatch_decision_json),
+               dispatch_decision_json = CASE WHEN ? THEN NULL ELSE COALESCE(?, dispatch_decision_json) END,
+               error_category = NULL, error_detail_json = NULL, requires_user_action = 0,
                retained_reason = ?,
                worktree_gc_after = NULL,
                ended_at = NULL, human_action = NULL, updated_at = ?
@@ -2890,12 +2894,14 @@ export class SchedulingEngine {
           input.modelId,
           cleanEffort,
           input.modelTier ?? null,
+          input.modelSource ?? null,
           input.taskType ?? null,
           input.activityId ?? null,
           input.taskDifficulty ?? null,
           input.requiredCapabilities
             ? JSON.stringify(input.requiredCapabilities)
             : null,
+          input.clearDispatchDecision ? 1 : 0,
           input.dispatchDecision ? JSON.stringify(input.dispatchDecision) : null,
           input.retainedReason ?? "quota_failover",
           now,
@@ -4337,7 +4343,9 @@ export class SchedulingEngine {
           `UPDATE scheduling_tickets
            SET status = 'queued', active_assignment_id = ?,
                provider_id = ?, model_id = ?, model_effort = ?, model_tier = ?, model_source = ?, task_type = ?,
+               task_difficulty = COALESCE(?, task_difficulty),
                dispatch_decision_json = COALESCE(?, dispatch_decision_json),
+               error_category = NULL, error_detail_json = NULL, requires_user_action = 0,
                retained_reason = NULL, ended_at = NULL, human_action = NULL,
                worktree_gc_after = NULL, updated_at = ?
            WHERE id = ?`,
@@ -4350,6 +4358,7 @@ export class SchedulingEngine {
           nextRouting.modelTier,
           nextRouting.modelSource,
           nextRouting.taskType,
+          nextRouting.taskDifficulty ?? null,
           nextRouting.dispatchDecision
             ? JSON.stringify(nextRouting.dispatchDecision)
             : null,

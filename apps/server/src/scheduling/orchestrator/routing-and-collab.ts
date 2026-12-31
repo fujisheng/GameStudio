@@ -818,13 +818,25 @@ export function assertSelectedModelOrThrow(
 ): void {
   const settings = host.readSettingsSnapshot();
   if (settings.dispatchSchemaVersion !== 3) return;
-  if (!isTargetAllowedByPool(settings.modelPool, providerId, modelId)) {
+  let resolvedProvider = (providerId ?? "").trim();
+  const cleanModel = (modelId ?? "").trim();
+  if (!resolvedProvider && cleanModel) {
+    const matched = new Set(
+      settings.modelPool.entries
+        .filter((e) => e.modelId.trim().toLowerCase() === cleanModel.toLowerCase())
+        .map((e) => e.providerId.trim()),
+    );
+    if (matched.size === 1) {
+      resolvedProvider = Array.from(matched)[0]!;
+    }
+  }
+  if (!isTargetAllowedByPool(settings.modelPool, resolvedProvider, modelId)) {
     const selected = settings.modelPool.entries.map(
       (e) => `${e.providerId}/${e.modelId}`,
     );
-    const targetLabel = modelId?.trim()
-      ? `${providerId ?? ""}/${modelId.trim()}`
-      : providerId ?? "";
+    const targetLabel = cleanModel
+      ? `${resolvedProvider || providerId || ""}/${cleanModel}`
+      : resolvedProvider || providerId || "";
     throw new ServiceError(
       `模型 '${targetLabel}' 不在已选「我的模型」矩阵中。当前已选模型：${selected.join(", ") || "(空)"}`,
       400,
@@ -1635,6 +1647,8 @@ export async function manualHandoffTicket(
         ...(ticket.requiredCapabilities && ticket.requiredCapabilities.length > 0
           ? { requiredCapabilities: ticket.requiredCapabilities }
           : {}),
+        allowDifficultyDowngradeInPool: true,
+        allowSoftCapabilityFallbackInPool: true,
         phase: "initial",
         contextHints: {
           ...(hasTicketImages ? { hasImages: true } : {}),
@@ -1800,13 +1814,29 @@ export async function manualHandoffTicket(
     providerId: targetProviderId,
     modelId: targetModelId,
     modelEffort: targetEffort,
+    ...(parsed.mode === "manual"
+      ? { modelSource: "explicit" as const, clearDispatchDecision: true }
+      : {}),
     reason: noteText || "manual_producer_handoff",
     isCrossCliHandoff: targetProviderId !== ticket.providerId,
     handoffInteractionId: inter.id,
     retainedReason: "manual_handoff",
     allowFromTerminal: true,
   });
+  host.telemetryTracker.transitionPhase(ticketId, "waiting_schedule", {
+    projectId: ticket.projectId,
+    assignmentId: out.assignmentId,
+    workItemId: ticket.itemId ?? null,
+    missionId: ticket.missionId ?? null,
+    executorId: targetProviderId,
+    modelId: targetModelId || null,
+    errorCategory: null,
+    errorSummary: null,
+    recoveryActions: [],
+    allowReopen: true,
+  });
   host.projectTicketState(ticketId);
+  host.effects.kick();
   return {
     ticket: out.ticket,
     switchMode:

@@ -5,6 +5,7 @@ import type {
   SupervisorMission,
 } from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
+import { formatCommTime } from "../../../lib/api-v3/threads";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import {
   usePendingHiddenInboxIds,
@@ -154,14 +155,16 @@ export function hasSupervisorBriefEvents(
   digest: DirectorDailyDigest | null | undefined,
   needsYouItems: ReadonlyArray<NeedsYouItem> | undefined,
   missions?: ReadonlyArray<SupervisorMission> | null | undefined,
+  opts?: { hideMissionSummary?: boolean },
 ): boolean {
   const workNeedsYouCount = (needsYouItems ?? []).filter((item) =>
     PROJECT_WORK_DECISION_SOURCES.has(item.source),
   ).length;
+  const allowInProgressOnly = !opts?.hideMissionSummary;
   return (
     workNeedsYouCount > 0 ||
     (digest?.needsYou?.length ?? 0) > 0 ||
-    (digest?.inProgressCount ?? 0) > 0 ||
+    (allowInProgressOnly && (digest?.inProgressCount ?? 0) > 0) ||
     (digest?.risksAndBlocked?.length ?? 0) > 0 ||
     (digest?.completed?.length ?? 0) > 0 ||
     selectPrimaryBriefMission(missions, digest?.generatedAt) !== null
@@ -319,6 +322,7 @@ export function SupervisorBriefCard({
       digest,
       effectiveNeedsYou,
       hideMissionSummary ? [] : effectiveMissions,
+      { hideMissionSummary },
     )
   ) {
     return null;
@@ -326,7 +330,7 @@ export function SupervisorBriefCard({
 
   const hasDigestContent =
     (digest?.needsYou?.length ?? 0) > 0 ||
-    (digest?.inProgressCount ?? 0) > 0 ||
+    (!hideMissionSummary && (digest?.inProgressCount ?? 0) > 0) ||
     (digest?.risksAndBlocked?.length ?? 0) > 0 ||
     (digest?.completed?.length ?? 0) > 0;
   const showDigestSection = Boolean(digest && hasDigestContent);
@@ -372,10 +376,7 @@ export function SupervisorBriefCard({
         : totalForPct > 0
           ? Math.round((completedCount / totalForPct) * 100)
           : null;
-  const shortDateKey =
-    digest && /^\d{4}-\d{2}-\d{2}$/.test(digest.dateKey)
-      ? digest.dateKey.slice(5)
-      : digest?.dateKey ?? "";
+  const briefTimeLabel = digest?.generatedAt ? formatCommTime(digest.generatedAt) : "";
 
   const openDirectorProfile = () => {
     if (!directorMember) return;
@@ -415,7 +416,7 @@ export function SupervisorBriefCard({
         <ChatSenderHeaderLine
           displayName={directorIdentity.displayName}
           roleTitle={directorIdentity.roleTitle}
-          timestamp={digest?.dateKey ?? undefined}
+          timestamp={briefTimeLabel || undefined}
           onClickName={directorMember ? openDirectorProfile : undefined}
         />
 
@@ -468,7 +469,9 @@ export function SupervisorBriefCard({
                       />
                       <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))]">
                         <span>项目简报</span>
-                        <span className="sm:hidden tabular-nums"> · {shortDateKey}</span>
+                        {briefTimeLabel ? (
+                          <span className="sm:hidden tabular-nums"> · {briefTimeLabel}</span>
+                        ) : null}
                       </span>
                       {progressPct !== null ? (
                         <span
@@ -479,7 +482,8 @@ export function SupervisorBriefCard({
                         </span>
                       ) : null}
                       <span className="hidden sm:inline shrink-0 tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        · 完成 {completedCount} · 运行中 {inProgressCount}
+                        · 完成 {completedCount}
+                        {inProgressCount > 0 ? ` · 运行中 ${inProgressCount}` : ""}
                         {riskCount > 0 ? ` · 风险 ${riskCount}` : ""}
                       </span>
                       <span className="inline-flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-[5px] text-[var(--muted-foreground,var(--gs-text-muted))]">

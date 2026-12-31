@@ -1207,6 +1207,7 @@ export const BOT_TOOLS: McpToolDefinition[] = [
   { name: "org_ticket_status", description: "查询项目 CLI 工单状态（只读）。", inputSchema: { type: "object", properties: { ticketId: { type: "string" } } } },
   { name: "org_report_read", description: "读取工单结构化任务报告。", inputSchema: { type: "object", required: ["ticketId"], properties: { ticketId: { type: "string" } } } },
   { name: "org_explore_read", description: "读取项目 C2 只读探索方案。", inputSchema: { type: "object", properties: {} } },
+  { name: "org_model_pool", description: "查看当前已选模型池及各模型能力配置（只读，不含未选模型）。", inputSchema: { type: "object", properties: {} } },
   { name: "org_read_doc", description: "（R1）只读查阅白名单项目文档（≤16KB，自动脱敏）。", inputSchema: { type: "object", required: ["path"], properties: { path: { type: "string" } } } },
   { name: "org_read_artifact", description: "（R1）只读查阅本项目交付产物元数据与文本预览。", inputSchema: { type: "object", required: ["artifactId"], properties: { artifactId: { type: "string" } } } },
   { name: "org_read_diff_summary", description: "（R2）只读查看 git diff --stat 或受控文件切片（≤200行）。", inputSchema: { type: "object", properties: { ticketId: { type: "string" }, path: { type: "string" }, startLine: { type: "number" }, endLine: { type: "number" } } } },

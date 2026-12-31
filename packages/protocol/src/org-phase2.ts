@@ -392,6 +392,7 @@ export const GSORG_READ_R0_TOOLS: ReadonlyArray<string> = [
   "org_ticket_status",
   "org_report_read",
   "org_explore_read",
+  "org_model_pool",
 ];
 
 export const GSORG_READ_R1_TOOLS: ReadonlyArray<string> = [

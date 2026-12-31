@@ -210,6 +210,7 @@ export const DISPATCH_SOURCE_LABELS: Readonly<
   matrix_economy_fast: "矩阵省流优先",
   matrix_retry_effort_bump: "矩阵重试升档",
   matrix_downgrade_fallback: "矩阵可控降级",
+  matrix_soft_capability_fallback: "池内软能力降级",
   stopped_matrix_empty: "我的模型矩阵为空",
 };
 

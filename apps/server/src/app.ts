@@ -1716,6 +1716,19 @@ export async function buildServer(
               }
             : null;
         },
+        getSelectedModelPool: () => {
+          const snap = schedulingOrchestrator.readSettingsSnapshot();
+          return {
+            schemaVersion: snap.dispatchSchemaVersion,
+            mode: snap.modelPool.dispatchBias,
+            entries: snap.modelPool.entries.map((entry) => ({
+              providerId: entry.providerId,
+              modelId: entry.modelId,
+              cells: { ...entry.cells },
+              ...(entry.defaultEffort ? { defaultEffort: entry.defaultEffort } : {}),
+            })),
+          };
+        },
       },
     );
     const effectiveBotDriver: BotDriver =

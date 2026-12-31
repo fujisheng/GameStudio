@@ -1083,6 +1083,7 @@ export async function handleLaunchAssignmentEffect(
     cooldowns: host.quotaCooldowns,
     hasImages: hasPreLaunchImages,
     effectiveModelId: effectiveTicketModel,
+    attemptNo: assignment.attemptNo,
   });
   if (!preflight.ok) {
     if (
@@ -3099,7 +3100,27 @@ export function recordTerminalFailureArtifacts(
   summary: string,
   category?: string,
 ): void {
-  const safeSummary = redactSensitiveText(summary);
+  const hasWorktree = Boolean(ticket?.worktreePath?.trim());
+  const rawSafeSummary = redactSensitiveText(summary);
+  const safeSummary = hasWorktree
+    ? rawSafeSummary
+    : rawSafeSummary
+        .replace(/，?已停止并保留现场[。.]?/g, "，已停止调度。")
+        .replace(/，?已保留现场工作区[。.]?/g, "")
+        .trim();
+  const normalizedFingerprintSource = `${ticketId}::${category ?? "unknown"}::${safeSummary
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200)}`;
+  const errorFingerprint = crypto
+    .createHash("sha256")
+    .update(normalizedFingerprintSource)
+    .digest("hex")
+    .slice(0, 16);
+  const latestAsgs = host.engine.listAssignments(ticketId);
+  const attemptNo = latestAsgs.length > 0 ? latestAsgs[latestAsgs.length - 1]!.attemptNo : 1;
+  const coveredByProgressCapsule = Boolean(ticket?.missionId || ticket?.ownerMemberId);
+
   recordExecutionEvent(host.deps.db, {
     projectId,
     capsuleMessageId: host.getTicketCapsuleId(ticketId),
@@ -3115,12 +3136,42 @@ export function recordTerminalFailureArtifacts(
     detailMd: safeSummary.slice(0, 320),
     status: statusLabel,
   });
+
+  const existingErrRows = host.deps.db
+    .prepare(
+      `SELECT payload_json FROM dispatch_messages
+       WHERE project_id = ? AND kind = 'error'
+       ORDER BY created_at DESC, rowid DESC
+       LIMIT 20`,
+    )
+    .all(projectId) as Array<{ payload_json: string }>;
+  const isDuplicateError = existingErrRows.some((row) => {
+    try {
+      const p = JSON.parse(row.payload_json) as {
+        ticketId?: string;
+        errorFingerprint?: string;
+      };
+      return p.ticketId === ticketId && p.errorFingerprint === errorFingerprint;
+    } catch {
+      return false;
+    }
+  });
+  if (isDuplicateError) {
+    return;
+  }
+
   host.insertDispatchMessage(projectId, {
     role: "system",
     kind: "error",
     contentMd: `工单 ${ticketId}（${ticket?.title ?? ticketId}）失败：${safeSummary}`,
     status: "sent",
-    payload: { ticketId, ...(category ? { category } : {}) },
+    payload: {
+      ticketId,
+      errorFingerprint,
+      attemptNo,
+      coveredByProgressCapsule,
+      ...(category ? { category } : {}),
+    },
   });
 }
 
