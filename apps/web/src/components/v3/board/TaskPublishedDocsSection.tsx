@@ -135,7 +135,7 @@ export function TaskPublishedDocsSection({
       });
       setSearchText("");
       onSetLinkPickerOpen(false);
-      toast.success("已关联文档域文档");
+      toast.success("已关联文档");
       await onChanged({ refreshDocs: true });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "关联文档失败");
@@ -194,9 +194,6 @@ export function TaskPublishedDocsSection({
           <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
             {publishedDocs.length}
           </span>
-          <span className="shrink-0 rounded-[4px] bg-[var(--brand-soft,var(--gs-accent-soft))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))]">
-            真身在文档域
-          </span>
         </div>
         <button
           type="button"
@@ -220,7 +217,7 @@ export function TaskPublishedDocsSection({
               type="text"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              placeholder="搜索文档域中的正式文档…"
+              placeholder="搜索可关联的文档…"
               className="h-[28px] flex-1 rounded-[6px] border border-[var(--input-border,var(--gs-border))] bg-[var(--page-canvas,var(--gs-surface))] px-2.5 text-[12px] outline-none"
             />
             <IconActionButton
@@ -288,7 +285,7 @@ export function TaskPublishedDocsSection({
                   {doc.title}
                 </span>
                 <span className="hidden shrink-0 rounded-[4px] bg-[var(--brand-soft,var(--gs-accent-soft))] px-1.5 py-0.5 text-[11px] text-[var(--brand,var(--gs-accent-text))] sm:inline-flex">
-                  文档域 · {CATEGORY_SHORT_LABELS[doc.category] ?? doc.category}
+                  {CATEGORY_SHORT_LABELS[doc.category] ?? doc.category}
                 </span>
                 {doc.updatedAt ? (
                   <span className="hidden shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))] md:inline">

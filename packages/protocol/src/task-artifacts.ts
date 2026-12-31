@@ -1291,7 +1291,7 @@ export function buildTaskArtifactViewModel(
       id: `summary:${detail.item.id}`,
       kind: "summary",
       kindLabel: "汇总验收",
-      title: `${detail.item.title} 汇总验收（纯引用）`,
+      title: `${detail.item.title} 汇总验收`,
       subtitle: consolidatedSummary.verdictHeadline,
       status: consolidatedSummary.verdictStatus,
       updatedAt: detail.item.updatedAt,

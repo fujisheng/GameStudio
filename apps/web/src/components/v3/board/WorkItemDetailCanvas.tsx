@@ -1408,7 +1408,7 @@ export function WorkItemDetailCanvas({
                           rows={6}
                           value={descDraft}
                           onChange={(e) => setDescDraft(e.target.value)}
-                          placeholder="输入任务背景、目标与约束（仅在此处维护，不会重复出现在其他区块）…"
+                          placeholder="输入任务背景、目标与约束…"
                           className="w-full rounded-[8px] border border-[var(--input-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] p-3 text-[13px] leading-6 text-[var(--foreground,var(--gs-text))] outline-none"
                         />
                         <div className="flex items-center justify-end gap-1.5">

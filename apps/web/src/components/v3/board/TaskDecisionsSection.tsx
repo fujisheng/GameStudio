@@ -143,7 +143,7 @@ function DecisionCard({
         category: "general",
         role: "conclusion",
       });
-      toast.success("已沉淀至文档域并建立双向关联");
+      toast.success("已沉淀为文档");
       await onChanged({ refreshDocs: true });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "沉淀文档失败");
@@ -153,6 +153,13 @@ function DecisionCard({
   };
 
   const dateText = formatDecisionDate(decision.decidedAt ?? decision.updatedAt);
+  const metaText = [decision.decidedByName || "", dateText].filter(Boolean).join(" · ");
+  const hasFooterActions = Boolean(
+    matchedTrace ||
+      (decision.traceRef && hasOriginThread) ||
+      decision.promotedDocPath ||
+      decision.status === "decided",
+  );
 
   return (
     <article
@@ -235,11 +242,10 @@ function DecisionCard({
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-        <span>
-          {[decision.decidedByName || "", dateText].filter(Boolean).join(" · ") || "留在任务备查"}
-        </span>
-        <div className="flex flex-wrap items-center gap-1">
+      {metaText || hasFooterActions ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+          {metaText ? <span>{metaText}</span> : null}
+          <div className="ml-auto flex flex-wrap items-center gap-1">
           {matchedTrace ? (
             <button
               type="button"
@@ -286,8 +292,9 @@ function DecisionCard({
               <span>沉淀为文档</span>
             </button>
           ) : null}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       <Menu
         open={statusMenuOpen}
@@ -410,9 +417,6 @@ export function TaskDecisionsSection({
           </h2>
           <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
             {decisions.length}
-          </span>
-          <span className="hidden shrink-0 rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] sm:inline">
-            留在任务 · 不进入文档域
           </span>
         </div>
         {!formVisible ? (
