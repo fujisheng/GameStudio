@@ -26,6 +26,7 @@ export type {
   RightDockState,
   RightDockTab,
   TaskReportPanePayload,
+  TaskSummaryPanePayload,
   TracePanePayload,
   WorkItemPanePayload,
   MemberProfilePanePayload,

@@ -622,11 +622,6 @@ describe("Wave 2C — Execution Telemetry, Recovery UX, Honest Counts & Assignee
     expect(linkedRow).toHaveTextContent("待恢复认证");
     expect(linkedRow.textContent).not.toMatch(/\bqueued\b/);
 
-    fireEvent.click(screen.getByTestId("work-detail-tab-execution"));
-    const card = await screen.findByTestId("work-detail-active-ticket-card");
-    expect(card).toHaveTextContent("正在等待认证恢复");
-    expect(card.textContent).not.toMatch(/\bqueued\b/);
-
     fireEvent.click(screen.getByTestId("work-detail-ticket-retry-btn"));
     await waitFor(() => {
       expect(resumeSpy).toHaveBeenCalledWith(PROJECT.id, "tkt-1", { mode: "auth_recovered" });

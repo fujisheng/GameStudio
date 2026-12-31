@@ -682,3 +682,36 @@ html[data-theme="dark"] .gs-btn-ghost.gs-work-detail-inline-submit:disabled {
   color: var(--foreground, var(--gs-text-strong));
   font-weight: 600;
 }
+
+/* =====================================================================
+ * 7. Scheme A Task Detail Narrative Canvas & Quiet Properties Inspector
+ * ===================================================================== */
+
+.gs-task-detail-layout {
+  container-type: inline-size;
+}
+
+.gs-task-narrative-col {
+  min-width: 0;
+  background-color: var(--page-canvas, var(--gs-surface));
+}
+
+.gs-task-properties-aside {
+  width: 288px;
+}
+
+@container (max-width: 879px) {
+  .gs-task-properties-aside {
+    display: none;
+  }
+}
+
+.gs-task-summary-entry {
+  border: 0;
+  cursor: pointer;
+}
+
+.gs-task-art-grid {
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+}

@@ -24,6 +24,7 @@ export const BUILTIN_PANE_SCOPE_MAP: Readonly<
   Record<BuiltinRightDockPaneKind, RightDockPaneScope>
 > = {
   work_item: "project",
+  task_summary: "project",
   task_report: "project",
   knowledge_doc: "project",
   worker_session: "project",
@@ -76,6 +77,10 @@ export function resolveCanonicalSingletonKey(
     case "work_item": {
       const itemId = readTrimmedString(p, "itemId");
       return itemId ? `wi:${pid}:${itemId}` : null;
+    }
+    case "task_summary": {
+      const itemId = readTrimmedString(p, "itemId");
+      return itemId ? `tsum:${pid}:${itemId}` : null;
     }
     case "task_report": {
       const taskId = readTrimmedString(p, "taskId");

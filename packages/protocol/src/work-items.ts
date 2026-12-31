@@ -650,13 +650,50 @@ export const WorkItemLinkSchema = z.object({
 });
 export type WorkItemLink = z.infer<typeof WorkItemLinkSchema>;
 
+export const WorkItemLinkedArtifactDocSchema = z.object({
+  path: z.string().min(1),
+  title: z.string().optional(),
+  category: z.string().nullable().optional(),
+  kind: z.string().nullable().optional(),
+  rawUrl: z.string().nullable().optional(),
+  sourceTaskId: z.string().nullable().optional(),
+  sourceLabel: z.string().nullable().optional(),
+  updatedAt: z.number().int().nonnegative().nullable().optional(),
+});
+export type WorkItemLinkedArtifactDoc = z.infer<
+  typeof WorkItemLinkedArtifactDocSchema
+>;
+
 export const WorkItemLinkedReportSummarySchema = z.object({
   taskId: z.string().min(1),
   title: z.string().min(1),
   reportType: TaskReportTypeSchema.nullable().optional(),
+  roleLabel: z.string().nullable().optional(),
   source: z.string().optional(),
   status: z.string().optional(),
   executiveSummary: z.string().default(""),
+  qaVerdict: z.string().nullable().optional(),
+  gateStatus: z.string().nullable().optional(),
+  changedFiles: z.array(z.string()).optional(),
+  wikiDocsUpdated: z
+    .array(
+      z.object({
+        path: z.string().min(1),
+        title: z.string().optional(),
+      }),
+    )
+    .optional(),
+  processArtifacts: z.array(WorkItemLinkedArtifactDocSchema).optional(),
+  artAssetSpecs: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        assetType: z.string().optional(),
+        path: z.string().optional(),
+        specs: z.string().optional(),
+      }),
+    )
+    .optional(),
   branchName: z.string().nullable().optional(),
   mergeCommitSha: z.string().nullable().optional(),
   previewUrl: z.string().nullable().optional(),
@@ -709,6 +746,8 @@ export const WorkItemDetailSchema = z.object({
   linkedTickets: z.array(WorkItemLinkedTicketSummarySchema).default([]),
   linkedReports: z.array(WorkItemLinkedReportSummarySchema).optional(),
   linkedExplorePlans: z.array(WorkItemLinkedExplorePlanSummarySchema).optional(),
+  childWorkItems: z.array(WorkItemSchema).optional(),
+  linkedDocs: z.array(WorkItemLinkedArtifactDocSchema).optional(),
   diffSummaries: z.array(TaskReportDiffFilesResponseSchema).optional(),
   traceSummary: WorkItemTraceSummarySchema.nullable().optional(),
 });

@@ -60,6 +60,7 @@ const ALL_BUILTIN_KINDS: ReadonlyArray<BuiltinRightDockPaneKind> = [
   "image_viewer",
   "capability_run",
   "plugin",
+  "task_summary",
 ];
 
 const TEST_PROJECT: Project = {
@@ -265,7 +266,7 @@ function collectFiles(relDir: string): string[] {
   return out;
 }
 
-describe("UI v3 Track 5 — Unified RightDock (20 panes), core views, 6 legacy tools & Windows safe-area", () => {
+describe("UI v3 Track 5 — Unified RightDock (21 panes), core views, 6 legacy tools & Windows safe-area", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetMockStudio();
@@ -281,7 +282,7 @@ describe("UI v3 Track 5 — Unified RightDock (20 panes), core views, 6 legacy t
     vi.restoreAllMocks();
   });
 
-  it("registers all 20 builtin right-dock pane kinds with all 5 shell hooks and scope", () => {
+  it("registers all 21 builtin right-dock pane kinds with all 5 shell hooks and scope", () => {
     ensureBuiltinRightDockPanesRegistered();
     for (const kind of ALL_BUILTIN_KINDS) {
       const def = defaultRightDockPaneRegistry.get(kind);

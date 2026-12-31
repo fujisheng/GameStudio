@@ -484,17 +484,17 @@ describe("Wave B-3 unified lineage & pending-review UI", () => {
       </StudioContext.Provider>,
     );
 
-    // Owner pending-review bar renders below stepper
-    const reviewBar = await screen.findByTestId("work-detail-owner-review-bar");
-    expect(reviewBar.textContent).toContain("项目总管");
-    expect(within(reviewBar).getByTestId("work-detail-approve-done-btn")).toHaveTextContent(
+    // Consolidated single header review actions & hero submitter metadata
+    const header = await screen.findByTestId("work-detail-header");
+    expect(within(header).getByTestId("work-detail-primary-action-btn")).toHaveTextContent(
       "确认完成",
     );
-    expect(within(reviewBar).getByTestId("work-detail-request-changes-btn")).toHaveTextContent(
+    expect(within(header).getByTestId("work-detail-request-changes-btn")).toHaveTextContent(
       "退回修改",
     );
+    expect(screen.getByTestId("work-item-detail-canvas").textContent).toContain("项目总管");
 
-    // Requester, owner, review policy select & origin thread link
+    // Requester, owner, review policy select & origin thread link in TaskPropertiesInspector
     expect(screen.getByTestId("work-detail-requester")).toHaveTextContent("叶繁华");
     expect(screen.getByTestId("work-detail-owner")).toHaveTextContent("项目总管");
     const originLink = screen.getByTestId("work-detail-origin-thread-link");
@@ -524,11 +524,11 @@ describe("Wave B-3 unified lineage & pending-review UI", () => {
     expect(qaSessionRow.textContent).toContain("QA 验收");
     expect(qaSessionRow.textContent).toContain("运行中");
 
-    // Audit timeline shows real actor name and 提交待审阅 semantic label
-    expect(screen.getByTestId("work-detail-pane-overview").textContent).toContain("提交待审阅");
+    // Deduplicated audit timeline shows real actor name and 提交待审阅 semantic label
+    expect(screen.getByTestId("work-detail-activity-section").textContent).toContain("提交待审阅");
 
-    // Approve done action
-    await user.click(screen.getByTestId("work-detail-approve-done-btn"));
+    // Approve done action from single header CTA
+    await user.click(screen.getByTestId("work-detail-primary-action-btn"));
     await waitFor(() => {
       expect(transitionSpy).toHaveBeenCalledWith(
         PROJECT.id,
@@ -540,11 +540,11 @@ describe("Wave B-3 unified lineage & pending-review UI", () => {
       );
     });
 
-    // Request changes inline comment -> back to executing
+    // Request changes inline review bar comment -> back to executing
     await user.click(screen.getByTestId("work-detail-request-changes-btn"));
-    const input = await screen.findByTestId("work-detail-request-changes-input");
+    const input = await screen.findByTestId("work-detail-review-comment");
     await user.type(input, "请补齐受击硬直边界测试");
-    await user.click(screen.getByTestId("work-detail-request-changes-submit"));
+    await user.click(screen.getByTestId("work-detail-review-revise"));
     await waitFor(() => {
       expect(commentSpy).toHaveBeenCalledWith(
         PROJECT.id,
@@ -561,13 +561,17 @@ describe("Wave B-3 unified lineage & pending-review UI", () => {
       );
     });
 
-    // Multi-report switcher displays purpose labels and initiator names
-    await user.click(screen.getByTestId("work-detail-tab-report"));
-    const reportSwitcher = await screen.findByTestId("work-detail-report-switcher");
-    expect(reportSwitcher.textContent).toContain("开发");
-    expect(reportSwitcher.textContent).toContain("QA 验收");
-    expect(reportSwitcher.textContent).toContain("项目总管");
-    expect(reportSwitcher.textContent).toContain("QA 验收官");
+    // Multi-report artifacts render dynamically and open task_report in auxiliary panel
+    const artifactsSection = screen.getByTestId("work-detail-artifacts-section");
+    expect(artifactsSection.textContent).toContain("战斗实现报告");
+    expect(artifactsSection.textContent).toContain("QA 回归报告");
+    await user.click(screen.getByTestId("work-detail-artifact-report:sess-impl-1"));
+    expect(openRightDockPane).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "task_report",
+        payload: expect.objectContaining({ projectId: PROJECT.id, taskId: "sess-impl-1" }),
+      }),
+    );
   });
 
   it("keeps WorkerLiveChatPanel avatarless and wires desktop & mobile breadcrumb lineage actions", async () => {

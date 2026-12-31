@@ -1134,11 +1134,12 @@ describe("Global <-> Single-Project Data Sync across all 7 domains", () => {
       expect(screen.getByText("全局新增评论 B")).toBeInTheDocument();
     });
 
-    // Switch to report sub-tab
-    fireEvent.click(screen.getByTestId("work-detail-tab-report"));
+    // Open linked delivery report artifact in auxiliary panel, then close dock before switching domain
+    fireEvent.click(await screen.findByTestId("work-detail-artifact-report:rep-b-1"));
     await waitFor(() => {
       expect(screen.getByText("Beta 交付报告完整正文")).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByTestId("right-dock-close-btn"));
 
     // --- 2. Docs cross-project isolation (selectedProjectId === PROJ_ALPHA) ---
     fireEvent.click(screen.getByTestId("rail-nav-docs"));
@@ -1170,12 +1171,10 @@ describe("Global <-> Single-Project Data Sync across all 7 domains", () => {
     fireEvent.click(screen.getByTestId(`col2-global-preview-project-${PROJ_BETA.id}`));
     fireEvent.click(screen.getByTestId(`col2-global-preview-project-expand-${PROJ_BETA.id}`));
     await waitFor(() => {
-      expect(screen.getByTestId("all-projects-preview-stage")).toHaveAttribute(
-        "data-project-id",
-        PROJ_BETA.id,
-      );
-      expect(screen.getByText("beta-shot.png")).toBeInTheDocument();
-      expect(screen.getByText("Beta 构建")).toBeInTheDocument();
+      const stage = screen.getByTestId("all-projects-preview-stage");
+      expect(stage).toHaveAttribute("data-project-id", PROJ_BETA.id);
+      expect(within(stage).getByText("beta-shot.png")).toBeInTheDocument();
+      expect(within(screen.getByTestId("col2-global-preview-panel")).getByText("Beta 构建")).toBeInTheDocument();
     });
     await new Promise((r) => setTimeout(r, 200));
     expect(screen.getByTestId("all-projects-preview-stage")).toHaveAttribute(

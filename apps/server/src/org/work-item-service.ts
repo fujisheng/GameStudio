@@ -21,8 +21,10 @@ import {
   WorkItemDependencySchema,
   WorkItemEventSchema,
   WorkItemLinkSchema,
+  WorkItemLinkedArtifactDocSchema,
   WorkItemLinkedExplorePlanSummarySchema,
   WorkItemLinkedReportSummarySchema,
+  type WorkItemLinkedArtifactDoc,
   WorkItemLinkedTicketSummarySchema,
   WorkItemNeedsYouPayloadSchema,
   WorkItemReviewPolicySchema,
@@ -1497,22 +1499,48 @@ export class WorkItemService {
     }
 
     const linkedReports: WorkItemLinkedReportSummary[] = [];
+    const rWhereClause =
+      candidateReportIds.length > 0
+        ? `(tr.work_item_id = ? OR tr.task_id IN (${candidateReportIds.map(() => "?").join(", ")}))`
+        : `tr.work_item_id = ?`;
+    const rParams =
+      candidateReportIds.length > 0
+        ? [projectId, itemId, ...candidateReportIds]
+        : [projectId, itemId];
+    type EnrichedReportRow = {
+      task_id: string;
+      title: string;
+      role_label?: string | null;
+      report_type: string | null;
+      source: string;
+      executive_summary: string;
+      implementation_json?: string | null;
+      process_artifacts_json?: string | null;
+      wiki_docs_updated_json?: string | null;
+      typed_data_json?: string | null;
+      job_gate_report_json?: string | null;
+      source_session_id?: string | null;
+      initiator_member_id?: string | null;
+      work_item_id?: string | null;
+      created_at: number;
+      updated_at: number;
+      job_status: string | null;
+      preview_url: string | null;
+      branch_name: string | null;
+      merge_commit_sha: string | null;
+      session_purpose?: string | null;
+    };
+    let rRows: EnrichedReportRow[] = [];
     try {
-      const rWhereClause =
-        candidateReportIds.length > 0
-          ? `(tr.work_item_id = ? OR tr.task_id IN (${candidateReportIds.map(() => "?").join(", ")}))`
-          : `tr.work_item_id = ?`;
-      const rParams =
-        candidateReportIds.length > 0
-          ? [projectId, itemId, ...candidateReportIds]
-          : [projectId, itemId];
-      const rRows = this.db
+      rRows = this.db
         .prepare(
           `SELECT
-             tr.task_id, tr.title, tr.report_type, tr.source, tr.executive_summary,
+             tr.task_id, tr.title, tr.role_label, tr.report_type, tr.source, tr.executive_summary,
+             tr.implementation_json, tr.process_artifacts_json, tr.wiki_docs_updated_json,
+             tr.typed_data_json,
              tr.source_session_id, tr.initiator_member_id, tr.work_item_id,
              tr.created_at, tr.updated_at,
-             j.status AS job_status, j.preview_url,
+             j.status AS job_status, j.preview_url, j.gate_report_json AS job_gate_report_json,
              t.branch_name, t.merge_commit_sha,
              COALESCE(t.session_purpose, j.session_purpose) AS session_purpose
            FROM task_reports tr
@@ -1521,57 +1549,212 @@ export class WorkItemService {
            WHERE tr.project_id = ? AND ${rWhereClause}
            ORDER BY tr.updated_at DESC`,
         )
-        .all(...rParams) as Array<{
-        task_id: string;
-        title: string;
-        report_type: string | null;
-        source: string;
-        executive_summary: string;
-        source_session_id?: string | null;
-        initiator_member_id?: string | null;
-        work_item_id?: string | null;
-        created_at: number;
-        updated_at: number;
-        job_status: string | null;
-        preview_url: string | null;
-        branch_name: string | null;
-        merge_commit_sha: string | null;
-        session_purpose?: string | null;
-      }>;
-      const repInitiators = this.buildMemberSummaryMap(
-        rRows.map((rr) => rr.initiator_member_id ?? null),
+        .all(...rParams) as EnrichedReportRow[];
+    } catch {
+      try {
+        rRows = this.db
+          .prepare(
+            `SELECT
+               tr.task_id, tr.title, tr.report_type, tr.source, tr.executive_summary,
+               tr.source_session_id, tr.initiator_member_id, tr.work_item_id,
+               tr.created_at, tr.updated_at,
+               j.status AS job_status, j.preview_url,
+               t.branch_name, t.merge_commit_sha,
+               COALESCE(t.session_purpose, j.session_purpose) AS session_purpose
+             FROM task_reports tr
+             LEFT JOIN orca_worker_jobs j ON j.id = tr.task_id AND j.project_id = tr.project_id
+             LEFT JOIN scheduling_tickets t ON t.id = tr.task_id AND t.project_id = tr.project_id
+             WHERE tr.project_id = ? AND ${rWhereClause}
+             ORDER BY tr.updated_at DESC`,
+          )
+          .all(...rParams) as EnrichedReportRow[];
+      } catch {
+        // ignore stripped schemas
+      }
+    }
+    const repInitiators = this.buildMemberSummaryMap(
+      rRows.map((rr) => rr.initiator_member_id ?? null),
+    );
+    const classifyArtifactCategory = (docPath: string, fallback?: string | null): string | null => {
+      if (fallback && fallback.trim()) return fallback.trim();
+      const p = docPath.trim().replace(/\\/g, "/").toLowerCase();
+      if (/\.(png|jpe?g|gif|webp|avif|svg|bmp|glb|gltf|fbx|obj|mp4|webm|wav|mp3)$/i.test(p) || p.includes("/art/")) {
+        return "art";
+      }
+      if (p.includes("/design/") || p.startsWith("docs/design/") || /(?:gdd|design\.md)/i.test(p)) {
+        return "design";
+      }
+      if (p.includes("/qa/") || p.startsWith("docs/qa/")) {
+        return "qa";
+      }
+      if (p.includes("/tech/") || p.startsWith("docs/tech/")) {
+        return "architecture";
+      }
+      return null;
+    };
+    const linkedDocsByKey = new Map<string, WorkItemLinkedArtifactDoc>();
+    const addLinkedDoc = (doc: WorkItemLinkedArtifactDoc) => {
+      const normalized = doc.path.trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+      if (!normalized || linkedDocsByKey.has(normalized)) return;
+      linkedDocsByKey.set(
+        normalized,
+        WorkItemLinkedArtifactDocSchema.parse({
+          ...doc,
+          category: classifyArtifactCategory(doc.path, doc.category ?? null),
+        }),
       );
-      for (const rr of rRows) {
-        const parsedPurpose = rr.session_purpose
-          ? SessionPurposeSchema.safeParse(rr.session_purpose)
-          : null;
-        linkedReports.push(
-          WorkItemLinkedReportSummarySchema.parse({
-            taskId: rr.task_id,
-            title: rr.title,
-            reportType: rr.report_type ? normalizeTaskReportType(rr.report_type) : null,
-            source: rr.source,
-            status: rr.job_status ?? "done",
-            executiveSummary: rr.executive_summary ?? "",
-            branchName: rr.branch_name ?? null,
-            mergeCommitSha: rr.merge_commit_sha ?? null,
-            previewUrl: rr.preview_url ?? null,
-            openAnnotationCount: openAnnotByReport.get(rr.task_id) ?? 0,
-            sourceSessionId: rr.source_session_id ?? rr.task_id,
-            initiatorMemberId: rr.initiator_member_id ?? null,
-            initiator: rr.initiator_member_id
-              ? (repInitiators.get(rr.initiator_member_id) ?? null)
-              : null,
-            workItemId: rr.work_item_id ?? itemId,
-            sessionPurpose: parsedPurpose?.success ? parsedPurpose.data : null,
-            createdAt: rr.created_at,
-            updatedAt: rr.updated_at,
-          }),
-        );
+    };
+
+    for (const rr of rRows) {
+      const parsedPurpose = rr.session_purpose
+        ? SessionPurposeSchema.safeParse(rr.session_purpose)
+        : null;
+      const implObj = parseJson<{ changedFiles?: unknown }>(rr.implementation_json ?? "{}", {});
+      const changedFiles = Array.isArray(implObj?.changedFiles)
+        ? implObj.changedFiles.filter((f): f is string => typeof f === "string" && f.trim().length > 0)
+        : undefined;
+      const rawWikiDocs = parseJson<unknown[]>(rr.wiki_docs_updated_json ?? "[]", []);
+      const wikiDocsUpdated = Array.isArray(rawWikiDocs)
+        ? rawWikiDocs
+            .map((entry) => {
+              if (typeof entry === "string" && entry.trim()) {
+                return { path: entry.trim() };
+              }
+              if (entry && typeof entry === "object") {
+                const rec = entry as Record<string, unknown>;
+                const p = typeof rec.path === "string" ? rec.path.trim() : "";
+                if (!p) return null;
+                const title = typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : undefined;
+                return title ? { path: p, title } : { path: p };
+              }
+              return null;
+            })
+            .filter((e): e is { path: string; title?: string } => Boolean(e))
+        : undefined;
+      const rawProcessArts = parseJson<unknown[]>(rr.process_artifacts_json ?? "[]", []);
+      const processArtifacts = Array.isArray(rawProcessArts)
+        ? rawProcessArts
+            .map((entry): WorkItemLinkedArtifactDoc | null => {
+              if (typeof entry === "string" && entry.trim()) {
+                return {
+                  path: entry.trim(),
+                  sourceTaskId: rr.task_id,
+                  sourceLabel: rr.title,
+                  updatedAt: rr.updated_at,
+                };
+              }
+              if (entry && typeof entry === "object") {
+                const rec = entry as Record<string, unknown>;
+                const p = typeof rec.path === "string" ? rec.path.trim() : "";
+                if (!p) return null;
+                return {
+                  path: p,
+                  title: typeof rec.title === "string" ? rec.title : undefined,
+                  kind: typeof rec.kind === "string" ? rec.kind : null,
+                  category: typeof rec.category === "string" ? rec.category : null,
+                  rawUrl: typeof rec.rawUrl === "string" ? rec.rawUrl : null,
+                  sourceTaskId: rr.task_id,
+                  sourceLabel: typeof rec.sourceLabel === "string" ? rec.sourceLabel : rr.title,
+                  updatedAt: rr.updated_at,
+                };
+              }
+              return null;
+            })
+            .filter((e): e is WorkItemLinkedArtifactDoc => Boolean(e))
+        : undefined;
+      const typedObj = parseJson<{
+        qa?: { verdict?: string | null };
+        artAudio?: { assetSpecs?: Array<{ name?: string; assetType?: string; path?: string; specs?: string }> };
+      }>(rr.typed_data_json ?? "{}", {});
+      const qaVerdict = typeof typedObj?.qa?.verdict === "string" ? typedObj.qa.verdict : null;
+      const gateObj = parseJson<{ status?: string | null }>(rr.job_gate_report_json ?? "{}", {});
+      const gateStatus = typeof gateObj?.status === "string" ? gateObj.status : null;
+      const artAssetSpecs = Array.isArray(typedObj?.artAudio?.assetSpecs)
+        ? typedObj.artAudio.assetSpecs
+            .filter((s): s is { name: string; assetType?: string; path?: string; specs?: string } => Boolean(s && typeof s.name === "string" && s.name.trim()))
+            .map((s) => ({
+              name: s.name.trim(),
+              ...(typeof s.assetType === "string" ? { assetType: s.assetType } : {}),
+              ...(typeof s.path === "string" ? { path: s.path } : {}),
+              ...(typeof s.specs === "string" ? { specs: s.specs } : {}),
+            }))
+        : undefined;
+
+      for (const wd of wikiDocsUpdated ?? []) {
+        addLinkedDoc({
+          path: wd.path,
+          title: wd.title,
+          sourceTaskId: rr.task_id,
+          sourceLabel: rr.title,
+          updatedAt: rr.updated_at,
+        });
+      }
+      for (const pa of processArtifacts ?? []) {
+        addLinkedDoc(pa);
+      }
+
+      linkedReports.push(
+        WorkItemLinkedReportSummarySchema.parse({
+          taskId: rr.task_id,
+          title: rr.title,
+          reportType: rr.report_type ? normalizeTaskReportType(rr.report_type) : null,
+          roleLabel: rr.role_label ?? null,
+          source: rr.source,
+          status: rr.job_status ?? "done",
+          executiveSummary: rr.executive_summary ?? "",
+          ...(qaVerdict ? { qaVerdict } : {}),
+          ...(gateStatus ? { gateStatus } : {}),
+          ...(changedFiles ? { changedFiles } : {}),
+          ...(wikiDocsUpdated ? { wikiDocsUpdated } : {}),
+          ...(processArtifacts ? { processArtifacts } : {}),
+          ...(artAssetSpecs && artAssetSpecs.length > 0 ? { artAssetSpecs } : {}),
+          branchName: rr.branch_name ?? null,
+          mergeCommitSha: rr.merge_commit_sha ?? null,
+          previewUrl: rr.preview_url ?? null,
+          openAnnotationCount: openAnnotByReport.get(rr.task_id) ?? 0,
+          sourceSessionId: rr.source_session_id ?? rr.task_id,
+          initiatorMemberId: rr.initiator_member_id ?? null,
+          initiator: rr.initiator_member_id
+            ? (repInitiators.get(rr.initiator_member_id) ?? null)
+            : null,
+          workItemId: rr.work_item_id ?? itemId,
+          sessionPurpose: parsedPurpose?.success ? parsedPurpose.data : null,
+          createdAt: rr.created_at,
+          updatedAt: rr.updated_at,
+        }),
+      );
+    }
+
+    for (const lr of linkRows) {
+      if (lr.kind === "artifact" && lr.ref.trim()) {
+        const meta = parseJson<Record<string, unknown>>(lr.meta_json, {});
+        addLinkedDoc({
+          path: lr.ref.trim(),
+          title: typeof meta.title === "string" ? meta.title : undefined,
+          category: typeof meta.category === "string" ? meta.category : null,
+          kind: typeof meta.kind === "string" ? meta.kind : null,
+          updatedAt: lr.created_at,
+        });
+      }
+    }
+
+    // Active child WorkItems for hierarchical decomposition tree
+    let childWorkItems: WorkItem[] = [];
+    try {
+      const childRows = this.db
+        .prepare(
+          `SELECT * FROM work_items
+           WHERE project_id = ? AND parent_item_id = ? AND id <> ? AND archived_at IS NULL
+           ORDER BY number ASC, created_at ASC`,
+        )
+        .all(projectId, itemId, itemId) as WorkItemRow[];
+      if (childRows.length > 0) {
+        childWorkItems = this.hydrateWorkItemRows(projectId, childRows);
       }
     } catch {
       // ignore stripped schemas
     }
+    const linkedDocs = Array.from(linkedDocsByKey.values());
 
     const linkedExplorePlans: WorkItemLinkedExplorePlanSummary[] = [];
     if (candidatePlanIds.length > 0) {
@@ -1761,6 +1944,8 @@ export class WorkItemService {
       linkedTickets: item.linkedTickets ?? [],
       linkedReports,
       linkedExplorePlans,
+      childWorkItems,
+      linkedDocs,
       traceSummary,
       ...(diffSummaries !== undefined ? { diffSummaries } : {}),
     };
