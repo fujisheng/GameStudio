@@ -102,22 +102,35 @@ export function DecisionCardReplyControls({
     <div className="space-y-2.5 pt-1">
       {hasOptions && (
         <div className="flex flex-wrap gap-2">
-          {options.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              disabled={submitting}
-              onClick={() => handleOptionClick(opt)}
-              className="rounded-[8px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-3 py-1.5 text-left text-[12px] font-medium leading-4 text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:enabled:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <div>{opt.label}</div>
-              {opt.description && (
-                <div className="text-[11px] font-normal gs-text-muted mt-0.5">
-                  {opt.description}
-                </div>
-              )}
-            </button>
-          ))}
+          {options.map((opt, idx) => {
+            const isCancelLike = /^(?:取消|暂不|拒绝|放弃|先不)/.test(opt.label.trim());
+            const isPrimaryOpt = idx === 0 && !isCancelLike;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                data-option-variant={isPrimaryOpt ? "primary" : "secondary"}
+                disabled={submitting}
+                onClick={() => handleOptionClick(opt)}
+                className={
+                  isPrimaryOpt
+                    ? "rounded-[8px] border-0 bg-[var(--primary,var(--gs-accent))] px-3.5 py-1.5 text-left text-[12px] font-semibold leading-4 text-[var(--primary-foreground,var(--gs-accent-fg))] transition-opacity hover:enabled:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                    : "gs-ring-hairline rounded-[8px] bg-[var(--surface,var(--gs-surface-elevated))] px-3 py-1.5 text-left text-[12px] font-medium leading-4 text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:enabled:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                }
+              >
+                <div>{opt.label}</div>
+                {opt.description && (
+                  <div
+                    className={`text-[11px] font-normal mt-0.5 ${
+                      isPrimaryOpt ? "opacity-80" : "gs-text-muted"
+                    }`}
+                  >
+                    {opt.description}
+                  </div>
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
 

@@ -31,6 +31,7 @@ import {
   type PreferredModelSelectionContext,
 } from "./acp-provider-registry.js";
 import { resolveModelSwitchMode } from "./model-failover.js";
+import { getCurrentDiagContext } from "../diagnostics/index.js";
 import {
   BOT_SANDBOX_POLICY,
   COORDINATOR_SANDBOX_POLICY,
@@ -73,6 +74,8 @@ export interface BotResidentMcpContext {
   triggerMessageId?: string | null;
   triggerIsPrivateDm?: boolean;
   hopCount?: number;
+  traceId?: string | null;
+  rootSpanId?: string | null;
 }
 
 export interface BotResidentHibernationInfo {
@@ -778,6 +781,8 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     if (ctx.triggerMessageId !== undefined) rec.triggerMessageId = ctx.triggerMessageId;
     if (ctx.triggerIsPrivateDm !== undefined) rec.triggerIsPrivateDm = ctx.triggerIsPrivateDm;
     if (ctx.hopCount !== undefined) rec.hopCount = ctx.hopCount;
+    if (ctx.traceId !== undefined) rec.traceId = ctx.traceId;
+    if (ctx.rootSpanId !== undefined) rec.rootSpanId = ctx.rootSpanId;
   }
 
   hasWarmBotResidentSession(
@@ -1527,6 +1532,8 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     modelEffort?: string | null;
     prompt: string;
     images?: PromptImageInput[];
+    traceId?: string | null;
+    rootSpanId?: string | null;
     onModelResolved?: (modelId: string) => void;
     onUpdate?: (event: DriverUpdateEvent) => void;
   }): Promise<DriverSessionHandle> {
@@ -1613,12 +1620,17 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         }
 
         const targetEntry = entry!;
+        const activeDiag = getCurrentDiagContext();
+        const activeTraceId = spec.traceId ?? activeDiag?.traceId ?? null;
+        const activeRootSpanId = spec.rootSpanId ?? activeDiag?.spanId ?? null;
         if (resolvedRole === "global_coordinator") {
           if (this.options.mcpGateway.updateTokenGlobalContext) {
             this.options.mcpGateway.updateTokenGlobalContext(targetEntry.mcpToken, {
               allowedProjectIds: spec.allowedProjectIds ?? null,
               authorUserId: spec.authorUserId ?? null,
               canManageProjects: spec.canManageProjects,
+              traceId: activeTraceId,
+              rootSpanId: activeRootSpanId,
             });
           } else {
             this.options.mcpGateway.updateTokenAllowedProjects?.(
@@ -1626,6 +1638,11 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
               spec.allowedProjectIds ?? null,
             );
           }
+        } else {
+          this.options.mcpGateway.updateTokenTraceContext?.(targetEntry.mcpToken, {
+            traceId: activeTraceId,
+            rootSpanId: activeRootSpanId,
+          });
         }
         targetEntry.onUpdate = spec.onUpdate;
         if (targetEntry.resolvedModelId) {
@@ -1886,9 +1903,12 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     }
     const coordExtraEnv = this.coordExtraEnvCache.get(coordCacheKey) ?? {};
 
+    const initialDiag = getCurrentDiagContext();
     const mcpToken = this.options.mcpGateway.issueToken({
       role,
       projectId,
+      traceId: initialDiag?.traceId ?? null,
+      rootSpanId: initialDiag?.spanId ?? null,
       ...(role === "global_coordinator"
         ? {
             allowedProjectIds,

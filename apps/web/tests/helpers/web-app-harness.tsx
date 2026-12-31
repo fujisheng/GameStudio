@@ -718,7 +718,7 @@ export function installFetchMock(state: MockBackendState) {
             binding: null,
             discussion: newDisc,
             blueprint: newBp,
-            previewUrl: `/sandbox/projects/${pid}/preview`,
+            previewUrl: `/sandbox/projects/${pid}/preview/`,
             aiDispatched: false,
             warning: null,
           },
@@ -737,7 +737,7 @@ export function installFetchMock(state: MockBackendState) {
         return jsonResponse({
           artifacts: Object.values(state.artifacts).filter((a) => a.projectId === pid),
           hasLiveWebPreview,
-          liveWebPreviewUrl: hasLiveWebPreview ? `/sandbox/projects/${pid}/preview` : null,
+          liveWebPreviewUrl: hasLiveWebPreview ? `/sandbox/projects/${pid}/preview/` : null,
         });
       }
 

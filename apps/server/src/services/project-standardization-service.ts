@@ -976,6 +976,11 @@ export function auditProjectStructure(
     docStats.missingFrontmatterCount === 0 ||
     hasManifest;
 
+  const effectiveProtectedZoneCount = new Set([
+    ...protectedZones.map((z) => z.path),
+    ...(manifest?.protectedZones ?? []),
+  ]).size;
+
   const checks: StandardizationCheckItem[] = [
     {
       id: "ledgers_complete",
@@ -991,7 +996,7 @@ export function auditProjectStructure(
       title: "标准结构清单（.gamestudio/project.json）",
       status: hasManifest ? "pass" : "missing",
       detail: hasManifest
-        ? `已登记标准清单（模式：${manifest.standardizationMode}，保护区 ${manifest.protectedZones.length} 个）`
+        ? `已登记标准清单（模式：${manifest.standardizationMode}，保护区 ${effectiveProtectedZoneCount} 个）`
         : "尚未建立 GameStudio 标准结构清单与原项目映射规则",
       autoFixable: true,
     },

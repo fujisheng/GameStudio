@@ -328,6 +328,7 @@ export function ProjectDispatcherChatView({
   const [state, setState] = useState<ProjectDispatchState | null>(null);
   const [workItems, setWorkItems] = useState<WorkItem[]>([]);
   const [projectMembers, setProjectMembers] = useState<ProjectOrgMember[]>([]);
+  const [loadedMembersProjectId, setLoadedMembersProjectId] = useState<string | null>(null);
   const [directorProfile, setDirectorProfile] = useState<BotProfile | null>(null);
   const [addBotOpen, setAddBotOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -364,7 +365,12 @@ export function ProjectDispatcherChatView({
   );
   const loadOrgBoardData = useCallback(async () => {
     const pid = activeProject?.id;
-    if (!pid) return;
+    if (!pid) {
+      setWorkItems([]);
+      setProjectMembers([]);
+      setLoadedMembersProjectId(null);
+      return;
+    }
     try {
       const [wiRes, memRes] = await Promise.all([
         api.listWorkItems(pid),
@@ -373,10 +379,26 @@ export function ProjectDispatcherChatView({
       if (activeProjectIdRef.current !== pid) return;
       setWorkItems(wiRes.items ?? []);
       setProjectMembers(memRes.members ?? []);
+      setLoadedMembersProjectId(pid);
     } catch {
       // keep existing state on transient error
     }
   }, [activeProject?.id]);
+  useEffect(() => {
+    const pid = activeProject?.id;
+    if (!pid) {
+      setWorkItems([]);
+      setProjectMembers([]);
+      setLoadedMembersProjectId(null);
+      setDirectorProfile(null);
+      return;
+    }
+    if (loadedMembersProjectId && loadedMembersProjectId !== pid) {
+      setProjectMembers([]);
+      setLoadedMembersProjectId(null);
+      setDirectorProfile(null);
+    }
+  }, [activeProject?.id, loadedMembersProjectId]);
   useEffect(() => {
     void loadOrgBoardData();
   }, [
@@ -387,7 +409,12 @@ export function ProjectDispatcherChatView({
   useEffect(() => {
     const pid = activeProject?.id;
     const mid = directorMember?.memberId;
-    if (!pid || !mid) {
+    if (
+      !pid ||
+      !mid ||
+      loadedMembersProjectId !== pid ||
+      (directorMember?.projectId && directorMember.projectId !== pid)
+    ) {
       setDirectorProfile(null);
       return;
     }

@@ -314,6 +314,8 @@ export interface BotResidentMcpContextLike {
   triggerMessageId?: string | null;
   triggerIsPrivateDm?: boolean;
   hopCount?: number;
+  traceId?: string | null;
+  rootSpanId?: string | null;
 }
 
 export interface BotResidentHibernationInfoLike {
@@ -389,6 +391,8 @@ export interface AgentRuntimeDriver {
     images?: PromptImageInput[];
     mcpToken?: string;
     mcpHttpUrl?: string;
+    traceId?: string | null;
+    rootSpanId?: string | null;
     onSessionCreated?: (sessionId: string) => void;
     onModelResolved?: (modelId: string) => void;
     onUpdate?: (event: DriverUpdateEvent) => void;

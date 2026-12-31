@@ -88,7 +88,10 @@ function hasGitHeadCommit(workspacePath: string): boolean {
   }
 }
 
-export function initializeGitRepositoryIfMissing(workspacePath: string): {
+export function initializeGitRepositoryIfMissing(
+  workspacePath: string,
+  options?: { createInitialCommit?: boolean },
+): {
   gitInitialized: boolean;
   initialCommitCreated: boolean;
 } {
@@ -123,30 +126,36 @@ export function initializeGitRepositoryIfMissing(workspacePath: string): {
   ensureProjectGitExcludeEntries(workspacePath);
 
   let initialCommitCreated = false;
-  if (!hadGit && !hasGitHeadCommit(workspacePath)) {
-    try {
-      execFileSync("git", ["add", "-A"], {
-        cwd: workspacePath,
-        windowsHide: true,
-      });
-      execFileSync(
-        "git",
-        ["commit", "-q", "--allow-empty", "-m", "chore: initialize project workspace"],
-        {
-          cwd: workspacePath,
-          windowsHide: true,
-        },
-      );
-      initialCommitCreated = true;
-    } catch {
-      // Best-effort commit; repo is still initialized cleanly
-    }
+  if (options?.createInitialCommit !== false && !hadGit && !hasGitHeadCommit(workspacePath)) {
+    initialCommitCreated = commitInitialWorkspaceSnapshot(workspacePath);
   }
 
   return {
     gitInitialized: !hadGit,
     initialCommitCreated,
   };
+}
+
+function commitInitialWorkspaceSnapshot(workspacePath: string): boolean {
+  if (hasGitHeadCommit(workspacePath)) return false;
+  try {
+    execFileSync("git", ["add", "-A"], {
+      cwd: workspacePath,
+      windowsHide: true,
+    });
+    execFileSync(
+      "git",
+      ["commit", "-q", "--allow-empty", "-m", "chore: initialize project workspace"],
+      {
+        cwd: workspacePath,
+        windowsHide: true,
+      },
+    );
+    return true;
+  } catch {
+    // Best-effort commit; repo is still initialized cleanly
+    return false;
+  }
 }
 
 export function detectWebPreviewDir(workspacePath: string): string | null {
@@ -244,6 +253,15 @@ export function bootstrapProjectWorkspace(
     fs.writeFileSync(readmePath, `# ${input.projectName}\n\n${desc}\n`, "utf8");
   }
 
+  let gitInitialized = false;
+  let initialCommitCreated = false;
+  if (input.ensureGit !== false) {
+    const gitRes = initializeGitRepositoryIfMissing(workspacePath, {
+      createInitialCommit: false,
+    });
+    gitInitialized = gitRes.gitInitialized;
+  }
+
   applyProjectStandardization(workspacePath, {
     mode: "non_destructive",
     projectName: input.projectName,
@@ -252,15 +270,11 @@ export function bootstrapProjectWorkspace(
     ensureLedgers: true,
     ensureStandardDirs: true,
     ensureGateConfig: true,
-    configureGitExclude: false,
+    configureGitExclude: input.ensureGit !== false,
   });
 
-  let gitInitialized = false;
-  let initialCommitCreated = false;
-  if (input.ensureGit !== false) {
-    const gitRes = initializeGitRepositoryIfMissing(workspacePath);
-    gitInitialized = gitRes.gitInitialized;
-    initialCommitCreated = gitRes.initialCommitCreated;
+  if (input.ensureGit !== false && gitInitialized) {
+    initialCommitCreated = commitInitialWorkspaceSnapshot(workspacePath);
   }
 
   const starterWebDir =

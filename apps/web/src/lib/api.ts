@@ -2342,7 +2342,7 @@ export function projectLivePreviewUrl(
   projectId: string,
   nonce?: number,
 ): string {
-  const base = `/sandbox/projects/${encodeURIComponent(projectId)}/preview`;
+  const base = `/sandbox/projects/${encodeURIComponent(projectId)}/preview/`;
   return resolveSandboxUrl(nonce !== undefined ? `${base}?v=${nonce}` : base);
 }
 

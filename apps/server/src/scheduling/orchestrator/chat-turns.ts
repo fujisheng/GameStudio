@@ -785,6 +785,7 @@ export async function handleRouteGlobalTurnEffect(
           ...(promptImages.length > 0 ? { images: promptImages } : {}),
           mcpToken: globalCoordToken,
           mcpHttpUrl,
+          traceId: globalTraceId,
           onModelResolved: (m) => {
             runtimeResolvedModel = m;
             const runState = host.state.activeCoordinatorRuns.get(
@@ -1656,6 +1657,7 @@ export async function handleRouteTurnEffect(
           ...(promptImages.length > 0 ? { images: promptImages } : {}),
           mcpToken: coordToken,
           mcpHttpUrl,
+          traceId: coordTraceId,
           onModelResolved: (m) => {
             runtimeResolvedCoordModel = m;
             const runState = host.state.activeCoordinatorRuns.get(

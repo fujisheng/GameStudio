@@ -223,11 +223,14 @@ export function sanitizeSupervisorPreview(
   }
   const cleaned = flattened
     .replace(/【[^】]*】(?:\s*\(\d+\))?/g, " ")
-    .replace(/(?:^|\s)-\s*item:\d+\b/gi, " ")
+    .replace(/(?:^|\s)[-•·*]?\s*item:\d+\b/gi, " ")
     .replace(/\bitem:\d+\b/gi, " ")
     .replace(/^(?:Run\s+)?(?:mcp_[a-z0-9_.-]+|tool_call:\S+)\s*(?:[^\s\u4e00-\u9fa5]*\s*)*/gi, " ")
+    .replace(/(?:^|\s)[-•·*]?\s*(?:暂无记录|暂无|无)(?=\s|$|[，。；,;])/g, " ")
     .replace(/[#*`>_~]+/g, " ")
     .replace(/\(\s*\)/g, " ")
+    .replace(/^(?:[-•·*，,。；;：:\s])+/, "")
+    .replace(/(?:[-•·*，,。；;：:\s])+$/, "")
     .replace(/\s+/g, " ")
     .trim();
   if (!cleaned) {

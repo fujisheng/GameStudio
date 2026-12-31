@@ -112,6 +112,7 @@ export function StudioTooltip({
   const anchorElRef = useRef<HTMLElement | null>(null);
   const tipRef = useRef<HTMLDivElement | null>(null);
   const timerRef = useRef<number | null>(null);
+  const pointerDownActiveRef = useRef(false);
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<{
     top: number;
@@ -223,13 +224,19 @@ export function StudioTooltip({
     },
     onFocus: (event: ReactFocusEvent<HTMLElement>) => {
       childProps.onFocus?.(event);
+      if (pointerDownActiveRef.current) {
+        pointerDownActiveRef.current = false;
+        return;
+      }
       showNow(event.currentTarget);
     },
     onBlur: (event: ReactFocusEvent<HTMLElement>) => {
+      pointerDownActiveRef.current = false;
       childProps.onBlur?.(event);
       hide();
     },
     onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+      pointerDownActiveRef.current = true;
       childProps.onPointerDown?.(event);
       hide();
     },

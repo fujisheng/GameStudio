@@ -2140,28 +2140,40 @@ export class BotTurnRunner {
           },
         });
         try {
-          const out = await this.gsorgExecutor.execute(
+          const out = await runWithDiagContext(
             {
+              traceId: toolSpan.traceId ?? turnTraceId,
+              spanId: toolSpan.spanId,
               projectId: initial.project_id,
+              workItemId: initial.trigger_item_id ?? undefined,
+              ticketId: initial.trigger_ticket_id ?? undefined,
+              turnId,
               memberId: initial.member_id,
-              botTurnId: turnId,
-              onBehalfOfMemberId: initial.on_behalf_of_member_id,
-              onBehalfOfUserId: initial.on_behalf_of_user_id,
-              readScopeTier: coldAssembled.readScopeTier,
-              triggerThreadId: initial.thread_id,
-              triggerMessageId: initial.trigger_message_id,
-              triggerIsPrivateDm,
-              hopCount: initial.hop_count,
-              callIndex: idx,
-              missionId: activeTurnMissionId,
-              replyPolicy: coldAssembled.replyPolicy,
-              ensureActiveMission,
-              onMissionWorkBound,
-              onActionRecorded: (rec) => actions.push(rec),
-              onContextRefRead: recordRef,
             },
-            toolName,
-            args,
+            () =>
+              this.gsorgExecutor.execute(
+                {
+                  projectId: initial.project_id,
+                  memberId: initial.member_id,
+                  botTurnId: turnId,
+                  onBehalfOfMemberId: initial.on_behalf_of_member_id,
+                  onBehalfOfUserId: initial.on_behalf_of_user_id,
+                  readScopeTier: coldAssembled.readScopeTier,
+                  triggerThreadId: initial.thread_id,
+                  triggerMessageId: initial.trigger_message_id,
+                  triggerIsPrivateDm,
+                  hopCount: initial.hop_count,
+                  callIndex: idx,
+                  missionId: activeTurnMissionId,
+                  replyPolicy: coldAssembled.replyPolicy,
+                  ensureActiveMission,
+                  onMissionWorkBound,
+                  onActionRecorded: (rec) => actions.push(rec),
+                  onContextRefRead: recordRef,
+                },
+                toolName,
+                args,
+              ),
           );
           toolSpan.end({ payload: { toolName, status: "ok" } });
           return out;
@@ -2391,6 +2403,8 @@ export class BotTurnRunner {
           triggerMessageId: initial.trigger_message_id ?? null,
           triggerIsPrivateDm,
           hopCount: initial.hop_count,
+          traceId: turnTraceId,
+          rootSpanId: turnSpan.spanId,
         },
         onBeforeEvict: (info) => {
           try {
@@ -2534,6 +2548,8 @@ export class BotTurnRunner {
               triggerMessageId: initial.trigger_message_id ?? null,
               triggerIsPrivateDm,
               hopCount: initial.hop_count,
+              traceId: turnTraceId,
+              rootSpanId: turnSpan.spanId,
             },
             onUpdate: handleDriverUpdate,
             providerId: result.providerId ?? effectiveProviderId,
@@ -3131,6 +3147,8 @@ export class BotTurnRunner {
       triggerMessageId?: string | null;
       triggerIsPrivateDm?: boolean;
       hopCount?: number;
+      traceId?: string | null;
+      rootSpanId?: string | null;
     },
     toolName: string,
     args: Record<string, unknown>,
@@ -3154,28 +3172,38 @@ export class BotTurnRunner {
         })
       : null;
     try {
-      const out = await this.gsorgExecutor.execute(
+      const out = await runWithDiagContext(
         {
+          traceId: toolSpan?.traceId ?? session.traceId ?? undefined,
+          spanId: toolSpan?.spanId ?? session.rootSpanId ?? undefined,
           projectId: session.projectId,
+          turnId: session.botTurnId,
           memberId: session.memberId,
-          botTurnId: session.botTurnId,
-          onBehalfOfMemberId: session.onBehalfOfMemberId ?? null,
-          onBehalfOfUserId: session.onBehalfOfUserId ?? null,
-          readScopeTier: session.readScopeTier ?? "R0",
-          triggerThreadId: session.triggerThreadId ?? null,
-          triggerMessageId: session.triggerMessageId ?? null,
-          triggerIsPrivateDm: Boolean(session.triggerIsPrivateDm),
-          hopCount: session.hopCount ?? 0,
-          callIndex: recorder ? recorder.nextCallIndex() : 0,
-          missionId: recorder?.getMissionId() ?? null,
-          replyPolicy: recorder?.replyPolicy,
-          ensureActiveMission: recorder?.ensureActiveMission,
-          onMissionWorkBound: recorder?.onMissionWorkBound,
-          onActionRecorded: recorder ? recorder.recordAction : undefined,
-          onContextRefRead: recorder ? recorder.recordRef : undefined,
         },
-        toolName,
-        args,
+        () =>
+          this.gsorgExecutor.execute(
+            {
+              projectId: session.projectId,
+              memberId: session.memberId!,
+              botTurnId: session.botTurnId!,
+              onBehalfOfMemberId: session.onBehalfOfMemberId ?? null,
+              onBehalfOfUserId: session.onBehalfOfUserId ?? null,
+              readScopeTier: session.readScopeTier ?? "R0",
+              triggerThreadId: session.triggerThreadId ?? null,
+              triggerMessageId: session.triggerMessageId ?? null,
+              triggerIsPrivateDm: Boolean(session.triggerIsPrivateDm),
+              hopCount: session.hopCount ?? 0,
+              callIndex: recorder ? recorder.nextCallIndex() : 0,
+              missionId: recorder?.getMissionId() ?? null,
+              replyPolicy: recorder?.replyPolicy,
+              ensureActiveMission: recorder?.ensureActiveMission,
+              onMissionWorkBound: recorder?.onMissionWorkBound,
+              onActionRecorded: recorder ? recorder.recordAction : undefined,
+              onContextRefRead: recorder ? recorder.recordRef : undefined,
+            },
+            toolName,
+            args,
+          ),
       );
       toolSpan?.end({ payload: { toolName, status: "ok" } });
       return out;

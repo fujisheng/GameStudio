@@ -143,7 +143,7 @@ export function ContextualMasterListShell({
         data-tauri-drag-region
         className="gs-v5-master-header flex h-[44px] shrink-0 items-center justify-between gap-1.5 pl-3.5 pr-2"
       >
-        <div className="flex min-w-0 items-baseline gap-1.5">
+        <div className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
           <h2 className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground)]">
             {title}
           </h2>

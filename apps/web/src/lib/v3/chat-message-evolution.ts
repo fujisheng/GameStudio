@@ -129,14 +129,35 @@ function readPlanIdCandidates(obj: Record<string, unknown>): string[] {
   return out;
 }
 
+const EXPLORE_TITLE_HINT_RE =
+  /(?:只读探查|探索方案|仓库现状探查|调研与探查|技术落地方案|explore)/i;
+
+function normalizeExploreTitleKey(raw: string): string {
+  return raw
+    .replace(/[\s「」『』《》【】\[\]()（）·.,，。；;：:!?！？"'`]+/g, "")
+    .toLowerCase();
+}
+
+export interface ConvergedExploreContext {
+  planIds: Set<string>;
+  normalizedTitles: Set<string>;
+  sourceMessageIds: Set<string>;
+  latestConvergedAt: number | null;
+}
+
 /**
- * Collects IDs of explore/creative plans (and linked ticket/mission ids) whose
- * report card has already arrived or reached a ready/expanded/completed state.
+ * Collects rich convergence signals (plan/ticket/mission IDs, normalized titles,
+ * trigger/source message IDs, and latest timestamp) for explore/creative plans
+ * whose report card has already arrived or reached a ready/expanded/completed state.
  */
-export function collectConvergedExplorePlanIds(
+export function collectConvergedExploreContext(
   messages: ReadonlyArray<OrgMessage>,
-): Set<string> {
-  const converged = new Set<string>();
+): ConvergedExploreContext {
+  const planIds = new Set<string>();
+  const normalizedTitles = new Set<string>();
+  const sourceMessageIds = new Set<string>();
+  let latestConvergedAt: number | null = null;
+
   for (const msg of messages) {
     const payload = (msg.payload ?? {}) as Record<string, unknown>;
     const cardKind = readOrgMessageCardKind(msg);
@@ -162,30 +183,135 @@ export function collectConvergedExplorePlanIds(
     if (!isConverged) continue;
 
     for (const pid of readPlanIdCandidates(payload)) {
-      converged.add(pid);
+      planIds.add(pid);
     }
     const ticketId = readNonEmptyString(payload, ["ticketId", "jobId"]);
     if (ticketId && isPlanCard) {
-      converged.add(ticketId);
+      planIds.add(ticketId);
     }
     const missionId = readNonEmptyString(payload, ["missionId"]);
     if (missionId && isPlanCard) {
-      converged.add(missionId);
+      planIds.add(missionId);
+    }
+    const titleCandidates = [
+      readNonEmptyString(payload, ["title", "planTitle", "goal", "label"]),
+      nestedCard ? readNonEmptyString(nestedCard, ["title", "goal", "summary"]) : null,
+      msg.subject?.trim() || null,
+    ];
+    for (const t of titleCandidates) {
+      if (t) {
+        const key = normalizeExploreTitleKey(t);
+        if (key) normalizedTitles.add(key);
+      }
+    }
+    const triggerRef = resolveMessageTriggerId(msg);
+    if (triggerRef) sourceMessageIds.add(triggerRef);
+    const srcMsgId = readNonEmptyString(payload, ["sourceDispatchMessageId", "sourceMessageId"]);
+    if (srcMsgId) sourceMessageIds.add(srcMsgId);
+    const ts = typeof msg.createdAt === "number" && Number.isFinite(msg.createdAt) ? msg.createdAt : null;
+    if (ts !== null && (latestConvergedAt === null || ts > latestConvergedAt)) {
+      latestConvergedAt = ts;
     }
   }
-  return converged;
+  return { planIds, normalizedTitles, sourceMessageIds, latestConvergedAt };
+}
+
+/**
+ * Collects IDs of explore/creative plans (and linked ticket/mission ids) whose
+ * report card has already arrived or reached a ready/expanded/completed state.
+ */
+export function collectConvergedExplorePlanIds(
+  messages: ReadonlyArray<OrgMessage>,
+): Set<string> {
+  return collectConvergedExploreContext(messages).planIds;
+}
+
+/**
+ * Collects job/ticket IDs that have reached a terminal status anywhere in the message list
+ * (e.g., merged outcome cards, later progress capsule snapshots, or ticket status updates).
+ */
+export function collectTerminalTicketIdsFromMessages(
+  messages: ReadonlyArray<OrgMessage>,
+): Set<string> {
+  const terminalIds = new Set<string>();
+  for (const msg of messages) {
+    const payload = (msg.payload ?? {}) as Record<string, unknown>;
+    const kind = readOrgMessageCardKind(msg);
+    const topStatus = (
+      readNonEmptyString(payload, ["ticketStatus", "cardStatus", "status", "outcome"]) ?? ""
+    ).toLowerCase();
+    const topId = readNonEmptyString(payload, ["ticketId", "jobId"]);
+    if (
+      topId &&
+      ((kind && CARD_OUTCOME_KINDS.has(kind)) ||
+        kind === "ticket_result" ||
+        TERMINAL_CAPSULE_STATUSES.has(topStatus))
+    ) {
+      terminalIds.add(topId);
+    }
+    const steps = extractRawSteps(payload);
+    for (const step of steps) {
+      const s = (
+        readNonEmptyString(step, ["ticketStatus", "status", "cardStatus", "outcome"]) ?? ""
+      ).toLowerCase();
+      if (!TERMINAL_CAPSULE_STATUSES.has(s)) continue;
+      const stepId = readNonEmptyString(step, ["jobId", "ticketId", "id"]);
+      if (stepId) terminalIds.add(stepId);
+    }
+  }
+  return terminalIds;
+}
+
+export function looksLikeExploreProgressText(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  return EXPLORE_TITLE_HINT_RE.test(raw);
 }
 
 /**
  * Returns true when an active `progress_capsule` corresponds strictly to an
- * already-converged explore/creative plan report.
+ * already-converged explore/creative plan report (including legacy unkeyed capsules).
  */
 export function isProgressCapsuleConvergedByPlan(
   msg: OrgMessage,
   convergedIds: ReadonlySet<string>,
+  context?: Partial<ConvergedExploreContext>,
 ): boolean {
-  if (!isProgressCapsuleMessage(msg) || convergedIds.size === 0) return false;
+  if (!isProgressCapsuleMessage(msg)) return false;
+  const hasAnySignal =
+    convergedIds.size > 0 ||
+    (context?.normalizedTitles?.size ?? 0) > 0 ||
+    (context?.sourceMessageIds?.size ?? 0) > 0 ||
+    context?.latestConvergedAt != null;
+  if (!hasAnySignal) return false;
+
   const payload = (msg.payload ?? {}) as Record<string, unknown>;
+  const mode = (readNonEmptyString(payload, ["mode", "kind", "taskKind"]) ?? "").toLowerCase();
+  const isExploreMode = mode === "explore" || mode === "research" || mode === "creative_plan";
+  const topTitle = readNonEmptyString(payload, ["title", "label"]) ?? msg.subject?.trim() ?? msg.bodyMd?.trim() ?? "";
+  const topTitleKey = topTitle ? normalizeExploreTitleKey(topTitle) : "";
+  const msgTs = typeof msg.createdAt === "number" && Number.isFinite(msg.createdAt) ? msg.createdAt : null;
+
+  const isLegacyUnkeyedExploreConverged = (
+    stepTitle: string,
+    hasExplicitId: boolean,
+  ): boolean => {
+    if (hasExplicitId) return false;
+    if (context?.sourceMessageIds?.has(msg.id)) return true;
+    const triggerRef = resolveMessageTriggerId(msg);
+    if (triggerRef && context?.sourceMessageIds?.has(triggerRef)) return true;
+    const key = stepTitle ? normalizeExploreTitleKey(stepTitle) : topTitleKey;
+    if (key && context?.normalizedTitles?.has(key)) return true;
+    if (
+      context?.latestConvergedAt != null &&
+      msgTs !== null &&
+      msgTs <= context.latestConvergedAt &&
+      (isExploreMode || looksLikeExploreProgressText(stepTitle || topTitle))
+    ) {
+      return true;
+    }
+    return false;
+  };
+
   const steps = extractRawSteps(payload);
   if (steps.length > 0) {
     return steps.every((step) => {
@@ -196,7 +322,9 @@ export function isProgressCapsuleConvergedByPlan(
       const pids = readPlanIdCandidates(step);
       if (pids.some((id) => convergedIds.has(id))) return true;
       const jid = readNonEmptyString(step, ["jobId", "ticketId", "id"]);
-      return Boolean(jid && convergedIds.has(jid));
+      if (jid && convergedIds.has(jid)) return true;
+      const stepTitle = readNonEmptyString(step, ["title", "taskTitle", "label", "name"]) ?? "";
+      return isLegacyUnkeyedExploreConverged(stepTitle, Boolean(jid || pids.length > 0));
     });
   }
   const pids = readPlanIdCandidates(payload);
@@ -204,7 +332,8 @@ export function isProgressCapsuleConvergedByPlan(
   const ticketId = readNonEmptyString(payload, ["ticketId", "jobId"]);
   if (ticketId && convergedIds.has(ticketId)) return true;
   const missionId = readNonEmptyString(payload, ["missionId"]);
-  return Boolean(missionId && convergedIds.has(missionId));
+  if (missionId && convergedIds.has(missionId)) return true;
+  return isLegacyUnkeyedExploreConverged(topTitle, Boolean(ticketId || pids.length > 0));
 }
 
 function isProgressCapsuleMessage(msg: OrgMessage): boolean {
