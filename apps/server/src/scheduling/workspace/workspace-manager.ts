@@ -1585,9 +1585,11 @@ export class WorkspaceManager {
         logRuntimeEvent("info", "workspace.manager", "worktree_prepared", {
           projectId: params.projectId,
           ticketId: params.ticketId,
+          durationMs: Math.max(0, Date.now() - startMs),
           mode: params.mode,
           branchName,
           sparseCheckout: shouldApplyGitSparseCheckout,
+          message: `Worktree prepared (${params.mode})`,
         });
       } catch (err) {
         await this.worktrees

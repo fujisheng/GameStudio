@@ -567,7 +567,9 @@ export function shouldSuppressMessageBodyForCard(message: OrgMessage): boolean {
 
   if (normalizedCardKind === "outcome_card" || normalizedCardKind === "mission_summary") {
     const cardSummary = readString(payload, ["summary", "summaryMd", "executiveSummary", "detailMd"]);
-    const hasMergeSha = Boolean(readString(payload, ["mergeCommitSha", "commitSha"]));
+    const hasMergeSha = Boolean(
+      readString(payload, ["mergeCommitSha", "commitSha", "branchCommitSha"]),
+    );
     if (
       normalizedCardKind === "outcome_card" &&
       AUTO_MERGE_BODY_RE.test(trimmedBody) &&
@@ -892,14 +894,35 @@ export function OrgMessageCard({
     ? (readString(payload, ["mergeCommitSha", "commitSha"]) ??
       extractCommitShaFromBody(message.bodyMd))
     : null;
+  const branchCommitSha = hasMissionOutcomeCard
+    ? readString(payload, ["branchCommitSha"])
+    : null;
   const mergeShortSha = mergeCommitSha ? mergeCommitSha.slice(0, 7) : null;
+  const branchShortSha = branchCommitSha ? branchCommitSha.slice(0, 7) : null;
+  const commitBadgeLabel = mergeShortSha
+    ? `主干合入 ${mergeShortSha}`
+    : branchShortSha
+      ? `分支提交 ${branchShortSha}`
+      : null;
   const currentProjectForPreview = studio?.projects?.find((p) => p.id === projectId) ?? null;
   const outcomeTaskType = (readString(payload, ["taskType", "category"]) ?? "").toLowerCase();
   const explicitPreviewUrl = readString(payload, ["previewUrl"]);
   const showOutcomePreviewAction = (() => {
     if (!hasMissionOutcomeCard) return false;
-    if (payload.hasPreview === false) return false;
-    if (payload.hasPreview === true || Boolean(explicitPreviewUrl)) return true;
+    if (
+      payload.canPreview === false ||
+      payload.isGamePreviewProject === false ||
+      payload.hasPreview === false
+    ) {
+      return false;
+    }
+    if (
+      payload.canPreview === true ||
+      payload.hasPreview === true ||
+      Boolean(explicitPreviewUrl)
+    ) {
+      return true;
+    }
     if (currentProjectForPreview?.engineType === "custom") return false;
     if (outcomeTaskType && NON_PREVIEWABLE_TASK_TYPES.has(outcomeTaskType)) return false;
     if (
@@ -1290,14 +1313,14 @@ export function OrgMessageCard({
                 {outcomeCardTitle}
               </span>
             </div>
-            {missionMetaParts.length > 0 || workItemId || mergeShortSha ? (
+            {missionMetaParts.length > 0 || workItemId || commitBadgeLabel ? (
               <div className="flex shrink-0 items-center gap-2">
-                {mergeShortSha ? (
+                {commitBadgeLabel ? (
                   <span
                     data-testid={`org-msg-commit-${message.id}`}
                     className="shrink-0 rounded-[5px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]"
                   >
-                    主干合入 {mergeShortSha}
+                    {commitBadgeLabel}
                   </span>
                 ) : null}
                 {workItemId ? (

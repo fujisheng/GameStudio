@@ -22,6 +22,7 @@ import {
 const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(TEST_DIR, "../../..");
 const DIAGNOSTICS_SRC_DIR = path.join(REPO_ROOT, "apps/server/src/diagnostics");
+const RUNTIME_LOG_PATH = path.join(REPO_ROOT, "apps/server/src/lib/runtime-log.ts");
 const ANALYZER_SCRIPT_PATH = path.join(REPO_ROOT, "scripts/analyze-local-diag.mjs");
 
 const tempDirs: string[] = [];
@@ -202,7 +203,7 @@ describe("LocalDiagnosticLogger — release lock, privacy guards, redaction & ro
       .readdirSync(DIAGNOSTICS_SRC_DIR)
       .filter((name) => name.endsWith(".ts"))
       .map((name) => path.join(DIAGNOSTICS_SRC_DIR, name));
-    sourceFiles.push(ANALYZER_SCRIPT_PATH);
+    sourceFiles.push(RUNTIME_LOG_PATH, ANALYZER_SCRIPT_PATH);
 
     const forbiddenPatterns: ReadonlyArray<{ label: string; regex: RegExp }> = [
       { label: "fetch()", regex: /\bfetch\s*\(/ },
@@ -504,7 +505,7 @@ describe("LocalDiagnosticLogger — release lock, privacy guards, redaction & ro
       .readdirSync(DIAGNOSTICS_SRC_DIR)
       .filter((name) => name.endsWith(".ts"))
       .map((name) => path.join(DIAGNOSTICS_SRC_DIR, name));
-    sourceFiles.push(ANALYZER_SCRIPT_PATH);
+    sourceFiles.push(RUNTIME_LOG_PATH, ANALYZER_SCRIPT_PATH);
 
     for (const filePath of sourceFiles) {
       expect(path.basename(filePath)).not.toMatch(/telemetry/i);

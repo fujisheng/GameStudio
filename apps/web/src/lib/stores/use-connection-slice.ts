@@ -12,6 +12,7 @@ import type {
   ExecutionTelemetry,
   Project,
   Runner,
+  ServerToWebEvent,
   User,
   WorkerLiveActivityProtocol,
   WorkerStreamEntry,
@@ -73,7 +74,7 @@ import {
 } from "../server-restart";
 import { useNotificationsEnabled } from "../v3/native-notifications";
 import { GS_WEB_UPDATE_READY_EVENT } from "../web-build";
-import { StudioWsClient, type StudioWsEvent, type WsConnectionStatus } from "../ws";
+import { StudioWsClient, type WsConnectionStatus } from "../ws";
 import {
   checkUserPermission,
   summarizeStreamEntrySnippet,
@@ -264,7 +265,7 @@ export function useConnectionSlice({
   const wsClientRef = useRef<StudioWsClient | null>(null);
   const prevWsStatusRef = useRef<WsConnectionStatus>("disconnected");
   const hasConnectedOnceRef = useRef(false);
-  const handleWsEventRef = useRef<(ev: StudioWsEvent) => void>(() => {});
+  const handleWsEventRef = useRef<(ev: ServerToWebEvent) => void>(() => {});
   const recoverInFlightRef = useRef<Promise<void> | null>(null);
   const [liveWorkerActivityByTicketId, setLiveWorkerActivityByTicketId] =
     useState<Record<string, LiveWorkerActivitySnapshot>>({});
@@ -1018,7 +1019,7 @@ export function useConnectionSlice({
   );
 
   const handleWsEvent = useCallback(
-    (ev: StudioWsEvent) => {
+    (ev: ServerToWebEvent) => {
       switch (ev.type) {
         case "transcript.delta": {
           const entry: TranscriptDeltaEntry = {

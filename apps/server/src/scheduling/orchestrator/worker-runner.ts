@@ -103,6 +103,8 @@ import {
 import { recordExecutionEvent } from "../../services/execution-trace-service.js";
 import { ServiceError } from "../../services/json-helpers.js";
 import { logRuntimeEvent } from "../../lib/runtime-log.js";
+import { getDefaultLocalDiagnosticLogger } from "../../diagnostics/index.js";
+import { buildWorkerToolsForSession } from "../mcp-gateway/tool-schemas.js";
 import { resolveProjectWorkspaceRoot } from "../../services/project-knowledge-service.js";
 import {
   resolveLedgerFileCandidates,
@@ -371,7 +373,9 @@ function refreshMissionUsageTotalsBestEffort(
 
 export function recordWorkerTurnUsage(
   host: Pick<OrchestratorHost, "deps">,
-  ticket: Pick<SchedulingTicket, "id" | "projectId" | "missionId">,
+  ticket: Pick<SchedulingTicket, "id" | "projectId" | "missionId"> & {
+    itemId?: string | null;
+  },
   usage: DriverUsageMetrics | null,
   source: string,
 ): void {
@@ -412,6 +416,7 @@ export function recordWorkerTurnUsage(
     }
     logRuntimeEvent("info", "worker.usage", "usage_recorded", {
       projectId: ticket.projectId,
+      workItemId: ticket.itemId ?? null,
       ticketId: ticket.id,
       missionId: ticket.missionId ?? null,
       source,
@@ -421,6 +426,7 @@ export function recordWorkerTurnUsage(
       costUsd,
       usageSource: usage.usageSource,
       usageReported: true,
+      layer: "worker",
     });
     return;
   }
@@ -452,11 +458,17 @@ export function recordWorkerTurnUsage(
   }
   logRuntimeEvent("info", "worker.usage", "usage_unreported", {
     projectId: ticket.projectId,
+    workItemId: ticket.itemId ?? null,
     ticketId: ticket.id,
     missionId: ticket.missionId ?? null,
     source,
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    outputTokens: 0,
+    costUsd: 0,
     usageReported: false,
     usageSource: "acp_unreported",
+    layer: "worker",
   });
 }
 
@@ -2032,6 +2044,43 @@ export async function handleLaunchAssignmentEffect(
 
     const workerPluginServers =
       host.mcpGateway.listAvailablePluginMcpServersForRole("worker");
+    const injectedWorkerToolNames = buildWorkerToolsForSession(host.engine, {
+      token: workerToken,
+      role: "worker",
+      projectId: refreshedTicket.projectId,
+      ticketId: refreshedTicket.id,
+      assignmentId: assignment.id,
+      allowedWorkspaceRoot: workerCwd,
+      createdAt: Date.now(),
+    }).map((t) => t.name);
+    getDefaultLocalDiagnosticLogger().logInfo({
+      domain: "worker",
+      event: "worker.dispatched",
+      projectId: refreshedTicket.projectId,
+      workItemId: refreshedTicket.itemId ?? undefined,
+      ticketId: refreshedTicket.id,
+      payload: {
+        assignmentId: assignment.id,
+        attemptNo: assignment.attemptNo,
+        providerId: refreshedTicket.providerId,
+        modelId: refreshedTicket.modelId ?? null,
+        workspaceMode: activeLease?.mode ?? preflight.estimatedWorkspaceMode,
+        accessMode: effectiveAccessMode,
+      },
+    });
+    getDefaultLocalDiagnosticLogger().logDebug({
+      domain: "worker",
+      event: "worker.tools_injected",
+      projectId: refreshedTicket.projectId,
+      workItemId: refreshedTicket.itemId ?? undefined,
+      ticketId: refreshedTicket.id,
+      payload: {
+        tools: injectedWorkerToolNames,
+        pluginMcpServers: workerPluginServers.map(
+          (s) => `${s.pluginId}/${s.serverName}`,
+        ),
+      },
+    });
     const finalWorkerPrompt = appendPluginMcpPromptHints(
       workerPrompt,
       "worker",
@@ -2272,6 +2321,42 @@ export async function handleLaunchAssignmentEffect(
       },
       onUpdate: (ev) => {
         const tracked = host.state.activityTracker.onEvent(ticket.id, ev);
+        const rawRec =
+          ev.raw && typeof ev.raw === "object" && !Array.isArray(ev.raw)
+            ? (ev.raw as Record<string, unknown>)
+            : null;
+        const rawStatus =
+          typeof rawRec?.status === "string" ? rawRec.status.toLowerCase() : "";
+        if (
+          ev.type === "tool_call_update" &&
+          (rawStatus === "completed" || rawStatus === "failed")
+        ) {
+          const toolTitle =
+            typeof rawRec?.title === "string" && rawRec.title.trim()
+              ? rawRec.title.trim()
+              : typeof ev.text === "string" && ev.text.trim()
+                ? ev.text.trim().slice(0, 120)
+                : "acp_tool";
+          const toolKind =
+            typeof rawRec?.kind === "string" && rawRec.kind.trim()
+              ? rawRec.kind.trim()
+              : null;
+          getDefaultLocalDiagnosticLogger().log(
+            rawStatus === "failed" ? "warn" : "debug",
+            {
+              domain: "worker",
+              event: "worker.tool_call",
+              projectId: ticket.projectId,
+              workItemId: refreshedTicket.itemId ?? undefined,
+              ticketId: ticket.id,
+              payload: {
+                toolName: toolTitle,
+                toolKind,
+                status: rawStatus === "failed" ? "error" : "ok",
+              },
+            },
+          );
+        }
         host.workerStreams.onAcpEvent(
           ticket.projectId,
           ticket.id,
@@ -3490,6 +3575,16 @@ export async function handleWorkerFailure(
   host.slots.release(ticketId);
 
   const ticket = host.engine.getTicket(ticketId);
+  getDefaultLocalDiagnosticLogger().logError({
+    domain: "worker",
+    event: "worker.failed",
+    projectId: ticket?.projectId,
+    workItemId: ticket?.itemId ?? undefined,
+    ticketId,
+    error: rawErr,
+    message: rawErr instanceof Error ? rawErr.message : String(rawErr),
+    payload: { assignmentId: assignmentId ?? null },
+  });
   if (!ticket || host.isTicketImmuneToFailure(ticket, assignmentId)) {
     if (ticket) {
       const settleAs =

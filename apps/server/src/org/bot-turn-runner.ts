@@ -8,6 +8,7 @@ import {
   DEFAULT_MEMBER_RUNTIME_POLICY,
   DEFAULT_ORG_GUARDRAIL_CONFIG,
   OrgProjectCostSummarySchema,
+  getAllowedGsorgToolNames,
   isBotMemberKind,
   isGreetingOrSmalltalkMessage,
   isNoReplyResponse,
@@ -43,6 +44,12 @@ import {
 import type { SchedulingMcpGateway } from "../scheduling/scheduling-mcp-gateway.js";
 import { ServiceError, parseJson, stringifyJson } from "../services/json-helpers.js";
 import { logRuntimeEvent } from "../lib/runtime-log.js";
+import {
+  createTraceId,
+  getDefaultLocalDiagnosticLogger,
+  redactSensitiveValue,
+  type LocalDiagSpanHandle,
+} from "../diagnostics/index.js";
 import type { GsorgToolExecutor } from "./gsorg-tool-executor.js";
 import type { MemberProfileService } from "./member-profile-service.js";
 import type { MemberReadContextGateway } from "./member-read-context-gateway.js";
@@ -533,6 +540,7 @@ export class BotTurnRunner {
       recordRef: (kind: string, id: string, label?: string) => void;
       nextCallIndex: () => number;
       getMissionId: () => string | null;
+      turnSpan?: LocalDiagSpanHandle;
       ensureActiveMission: (titleHint: string) => string | null;
       onMissionWorkBound: (missionId: string) => void;
       replyPolicy: BotReplyPolicy;
@@ -1684,6 +1692,25 @@ export class BotTurnRunner {
     }
 
     const startedAt = Date.now();
+    const diag = getDefaultLocalDiagnosticLogger();
+    const turnTraceId = createTraceId();
+    const turnSpan = diag.startSpan({
+      domain: "orchestrator",
+      event: "turn.start",
+      level: "info",
+      emitStart: true,
+      traceId: turnTraceId,
+      projectId: initial.project_id,
+      workItemId: initial.trigger_item_id ?? undefined,
+      ticketId: initial.trigger_ticket_id ?? undefined,
+      turnId,
+      memberId: initial.member_id,
+      payload: {
+        triggerKind: initial.trigger_kind,
+        threadId: initial.thread_id ?? null,
+        missionId: initial.mission_id ?? null,
+      },
+    });
     const actions: BotTurnActionRecord[] = [];
     let callCounter = 0;
     let mcpToken: string | null = null;
@@ -2078,6 +2105,7 @@ export class BotTurnRunner {
         recordRef,
         nextCallIndex: () => callCounter++,
         getMissionId: () => activeTurnMissionId,
+        turnSpan,
         ensureActiveMission,
         onMissionWorkBound,
         replyPolicy: coldAssembled.replyPolicy,
@@ -2085,30 +2113,74 @@ export class BotTurnRunner {
 
       const callTool = async (toolName: string, args: Record<string, unknown>) => {
         const idx = callCounter++;
-        return this.gsorgExecutor.execute(
-          {
-            projectId: initial.project_id,
-            memberId: initial.member_id,
-            botTurnId: turnId,
-            onBehalfOfMemberId: initial.on_behalf_of_member_id,
-            onBehalfOfUserId: initial.on_behalf_of_user_id,
-            readScopeTier: coldAssembled.readScopeTier,
-            triggerThreadId: initial.thread_id,
-            triggerMessageId: initial.trigger_message_id,
-            triggerIsPrivateDm,
-            hopCount: initial.hop_count,
-            callIndex: idx,
-            missionId: activeTurnMissionId,
-            replyPolicy: coldAssembled.replyPolicy,
-            ensureActiveMission,
-            onMissionWorkBound,
-            onActionRecorded: (rec) => actions.push(rec),
-            onContextRefRead: recordRef,
+        const toolSpan = turnSpan.child({
+          domain: "orchestrator",
+          event: "turn.tool_call",
+          level: "debug",
+          projectId: initial.project_id,
+          workItemId: initial.trigger_item_id ?? undefined,
+          ticketId: initial.trigger_ticket_id ?? undefined,
+          turnId,
+          memberId: initial.member_id,
+          payload: {
+            toolName,
+            argsSummary: redactSensitiveValue(args),
           },
-          toolName,
-          args,
-        );
+        });
+        try {
+          const out = await this.gsorgExecutor.execute(
+            {
+              projectId: initial.project_id,
+              memberId: initial.member_id,
+              botTurnId: turnId,
+              onBehalfOfMemberId: initial.on_behalf_of_member_id,
+              onBehalfOfUserId: initial.on_behalf_of_user_id,
+              readScopeTier: coldAssembled.readScopeTier,
+              triggerThreadId: initial.thread_id,
+              triggerMessageId: initial.trigger_message_id,
+              triggerIsPrivateDm,
+              hopCount: initial.hop_count,
+              callIndex: idx,
+              missionId: activeTurnMissionId,
+              replyPolicy: coldAssembled.replyPolicy,
+              ensureActiveMission,
+              onMissionWorkBound,
+              onActionRecorded: (rec) => actions.push(rec),
+              onContextRefRead: recordRef,
+            },
+            toolName,
+            args,
+          );
+          toolSpan.end({ payload: { toolName, status: "ok" } });
+          return out;
+        } catch (toolErr) {
+          toolSpan.fail(toolErr, { payload: { toolName, status: "error" } });
+          throw toolErr;
+        }
       };
+
+      const availableTools = getAllowedGsorgToolNames(coldAssembled.readScopeTier, {
+        autonomy: coldAssembled.botAutonomy,
+        includeWorkItemReviewTools: true,
+        ...(typeof coldAssembled.canCreateGroup === "boolean"
+          ? { canCreateGroup: coldAssembled.canCreateGroup }
+          : {}),
+      });
+      diag.logDebug({
+        domain: "orchestrator",
+        event: "turn.tools_injected",
+        traceId: turnTraceId,
+        parentSpanId: turnSpan.spanId,
+        projectId: initial.project_id,
+        workItemId: initial.trigger_item_id ?? undefined,
+        ticketId: initial.trigger_ticket_id ?? undefined,
+        turnId,
+        memberId: initial.member_id,
+        payload: {
+          availableTools,
+          readScopeTier: coldAssembled.readScopeTier,
+        },
+      });
 
       // Issue short-lived gsorg MCP token for real ACP bot turns
       mcpToken = this.mcpGateway.issueToken({
@@ -2263,6 +2335,11 @@ export class BotTurnRunner {
           endedAt,
         );
         const heldTurn = mapBotTurnRow(this.getTurnRow(turnId)!);
+        turnSpan.end({
+          level: "warn",
+          message: `Bot turn held: ${resolvedModel.heldReason}`,
+          payload: { outcome: "held", heldReason: resolvedModel.heldReason },
+        });
         this.options.onTurnUpdated?.(heldTurn);
         return heldTurn;
       }
@@ -2636,6 +2713,41 @@ export class BotTurnRunner {
       }
 
       const doneTurn = mapBotTurnRow(this.getTurnRow(turnId)!);
+      diag.logInfo({
+        domain: "tokens",
+        event: "tokens.usage",
+        traceId: turnTraceId,
+        parentSpanId: turnSpan.spanId,
+        projectId: initial.project_id,
+        workItemId: initial.trigger_item_id ?? undefined,
+        ticketId: initial.trigger_ticket_id ?? undefined,
+        turnId,
+        memberId: initial.member_id,
+        tokens: {
+          input: inTok,
+          output: outTok,
+          cached: cachedTok,
+          total: totTok,
+          costUsd,
+        },
+        payload: {
+          layer: "orchestrator",
+          usageSource,
+          usageReported: usageSource === "provider_actual",
+          providerId: result.providerId ?? effectiveProviderId,
+          modelId: result.modelId ?? effectiveModelId,
+        },
+      });
+      turnSpan.end({
+        message: `Bot turn finished (${outcome})`,
+        payload: {
+          outcome,
+          providerId: result.providerId ?? effectiveProviderId,
+          modelId: result.modelId ?? effectiveModelId,
+          modelTier: effectiveModelTier,
+          toolCallCount: actions.length,
+        },
+      });
       if (resolvedMissionId) {
         this.missionService.refreshMissionUsageTotals(resolvedMissionId);
       }
@@ -2677,8 +2789,42 @@ export class BotTurnRunner {
                 { isSystem: true },
               );
               summaryMessageId = posted.message.id;
-            } catch {
-              // Non-fatal: still mark mission summary emitted below
+              diag.logInfo({
+                domain: "orchestrator",
+                event: "turn.debrief_delivery",
+                traceId: turnTraceId,
+                parentSpanId: turnSpan.spanId,
+                projectId: initial.project_id,
+                workItemId: initial.trigger_item_id ?? undefined,
+                ticketId: initial.trigger_ticket_id ?? undefined,
+                turnId,
+                memberId: initial.member_id,
+                payload: {
+                  delivered: true,
+                  channel: "mission_summary",
+                  threadId: targetThreadId,
+                  messageId: posted.message.id,
+                  charCount: outputText.length,
+                },
+              });
+            } catch (summaryPostErr) {
+              diag.logWarn({
+                domain: "orchestrator",
+                event: "turn.debrief_dropped",
+                traceId: turnTraceId,
+                parentSpanId: turnSpan.spanId,
+                projectId: initial.project_id,
+                workItemId: initial.trigger_item_id ?? undefined,
+                ticketId: initial.trigger_ticket_id ?? undefined,
+                turnId,
+                memberId: initial.member_id,
+                error: summaryPostErr,
+                payload: {
+                  reason: "mission_summary_post_failed",
+                  threadId: targetThreadId,
+                  charCount: outputText.length,
+                },
+              });
             }
           }
         }
@@ -2723,7 +2869,7 @@ export class BotTurnRunner {
           !hasPostedMessageInTurn
         ) {
           try {
-            this.orgMessageBus.postMessage(
+            const postedReply = this.orgMessageBus.postMessage(
               initial.project_id,
               effectiveReplyThreadId,
               {
@@ -2743,7 +2889,28 @@ export class BotTurnRunner {
               },
               { memberId: initial.member_id, isBot: true },
             );
+            diag.logInfo({
+              domain: "orchestrator",
+              event: "turn.debrief_delivery",
+              traceId: turnTraceId,
+              parentSpanId: turnSpan.spanId,
+              projectId: initial.project_id,
+              workItemId: initial.trigger_item_id ?? undefined,
+              ticketId: initial.trigger_ticket_id ?? undefined,
+              turnId,
+              memberId: initial.member_id,
+              payload: {
+                delivered: true,
+                channel: "thread_reply",
+                threadId: effectiveReplyThreadId,
+                messageId: postedReply.message.id,
+                charCount: outputText.length,
+                triggerKind: initial.trigger_kind,
+              },
+            });
             logRuntimeEvent("info", "bot.turn", "completed", {
+              traceId: turnTraceId,
+              parentSpanId: turnSpan.spanId,
               projectId: initial.project_id,
               memberId: initial.member_id,
               turnId,
@@ -2753,7 +2920,26 @@ export class BotTurnRunner {
               autoPosted: true,
             });
           } catch (postErr) {
+            diag.logWarn({
+              domain: "orchestrator",
+              event: "turn.debrief_dropped",
+              traceId: turnTraceId,
+              parentSpanId: turnSpan.spanId,
+              projectId: initial.project_id,
+              workItemId: initial.trigger_item_id ?? undefined,
+              ticketId: initial.trigger_ticket_id ?? undefined,
+              turnId,
+              memberId: initial.member_id,
+              error: postErr,
+              payload: {
+                reason: "reply_post_failed",
+                threadId: effectiveReplyThreadId,
+                charCount: outputText.length,
+              },
+            });
             logRuntimeEvent("warn", "bot.turn", "reply_post_failed", {
+              traceId: turnTraceId,
+              parentSpanId: turnSpan.spanId,
               projectId: initial.project_id,
               memberId: initial.member_id,
               turnId,
@@ -2769,7 +2955,26 @@ export class BotTurnRunner {
               : !effectiveReplyThreadId
                 ? "missing_thread_id"
                 : "empty_output";
+          diag.logInfo({
+            domain: "orchestrator",
+            event: "turn.debrief_dropped",
+            traceId: turnTraceId,
+            parentSpanId: turnSpan.spanId,
+            projectId: initial.project_id,
+            workItemId: initial.trigger_item_id ?? undefined,
+            ticketId: initial.trigger_ticket_id ?? undefined,
+            turnId,
+            memberId: initial.member_id,
+            payload: {
+              reason: skipReason,
+              threadId: effectiveReplyThreadId,
+              charCount: outputText.length,
+              triggerKind: initial.trigger_kind,
+            },
+          });
           logRuntimeEvent("info", "bot.turn", "reply_skipped", {
+            traceId: turnTraceId,
+            parentSpanId: turnSpan.spanId,
             projectId: initial.project_id,
             memberId: initial.member_id,
             turnId,
@@ -2864,6 +3069,10 @@ export class BotTurnRunner {
         endedAt,
       );
       const failedTurn = mapBotTurnRow(this.getTurnRow(turnId)!);
+      turnSpan.fail(err, {
+        message: redactedMessage,
+        payload: { outcome: "failed" },
+      });
       logRuntimeEvent("error", "bot.turn", "failed", {
         projectId: initial.project_id,
         memberId: initial.member_id,
@@ -2907,29 +3116,50 @@ export class BotTurnRunner {
       throw new Error("Bot MCP token missing memberId or botTurnId");
     }
     const recorder = this.activeRecorders.get(session.botTurnId);
-    return this.gsorgExecutor.execute(
-      {
-        projectId: session.projectId,
-        memberId: session.memberId,
-        botTurnId: session.botTurnId,
-        onBehalfOfMemberId: session.onBehalfOfMemberId ?? null,
-        onBehalfOfUserId: session.onBehalfOfUserId ?? null,
-        readScopeTier: session.readScopeTier ?? "R0",
-        triggerThreadId: session.triggerThreadId ?? null,
-        triggerMessageId: session.triggerMessageId ?? null,
-        triggerIsPrivateDm: Boolean(session.triggerIsPrivateDm),
-        hopCount: session.hopCount ?? 0,
-        callIndex: recorder ? recorder.nextCallIndex() : 0,
-        missionId: recorder?.getMissionId() ?? null,
-        replyPolicy: recorder?.replyPolicy,
-        ensureActiveMission: recorder?.ensureActiveMission,
-        onMissionWorkBound: recorder?.onMissionWorkBound,
-        onActionRecorded: recorder ? recorder.recordAction : undefined,
-        onContextRefRead: recorder ? recorder.recordRef : undefined,
-      },
-      toolName,
-      args,
-    );
+    const toolSpan = recorder?.turnSpan
+      ? recorder.turnSpan.child({
+          domain: "orchestrator",
+          event: "turn.tool_call",
+          level: "debug",
+          projectId: session.projectId,
+          turnId: session.botTurnId,
+          memberId: session.memberId,
+          payload: {
+            toolName,
+            argsSummary: redactSensitiveValue(args),
+          },
+        })
+      : null;
+    try {
+      const out = await this.gsorgExecutor.execute(
+        {
+          projectId: session.projectId,
+          memberId: session.memberId,
+          botTurnId: session.botTurnId,
+          onBehalfOfMemberId: session.onBehalfOfMemberId ?? null,
+          onBehalfOfUserId: session.onBehalfOfUserId ?? null,
+          readScopeTier: session.readScopeTier ?? "R0",
+          triggerThreadId: session.triggerThreadId ?? null,
+          triggerMessageId: session.triggerMessageId ?? null,
+          triggerIsPrivateDm: Boolean(session.triggerIsPrivateDm),
+          hopCount: session.hopCount ?? 0,
+          callIndex: recorder ? recorder.nextCallIndex() : 0,
+          missionId: recorder?.getMissionId() ?? null,
+          replyPolicy: recorder?.replyPolicy,
+          ensureActiveMission: recorder?.ensureActiveMission,
+          onMissionWorkBound: recorder?.onMissionWorkBound,
+          onActionRecorded: recorder ? recorder.recordAction : undefined,
+          onContextRefRead: recorder ? recorder.recordRef : undefined,
+        },
+        toolName,
+        args,
+      );
+      toolSpan?.end({ payload: { toolName, status: "ok" } });
+      return out;
+    } catch (toolErr) {
+      toolSpan?.fail(toolErr, { payload: { toolName, status: "error" } });
+      throw toolErr;
+    }
   }
 
   private resolveMissionTargetThreadId(

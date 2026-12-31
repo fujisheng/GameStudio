@@ -11,6 +11,7 @@ import type { AuthService, AuthSessionKind, AuthUser } from "../auth/auth-servic
 import type { LocalDesktopAuthManager } from "../auth/local-desktop-auth.js";
 import { AuthError, type TaskTokenRevocationSet } from "../auth/tokens.js";
 import type { ServerConfig } from "../config.js";
+import type { LocalDiagnosticLogger } from "../diagnostics/index.js";
 import type { TranscriptCoalescer } from "../realtime/transcript-buffer.js";
 import type { WsHub } from "../realtime/ws-hub.js";
 import type { RelayService } from "../relay/relay-service.js";
@@ -295,6 +296,7 @@ export interface AppContext {
   pluginHost: StudioPluginHost;
   serverStartedAt: number;
   serverRuntimeMode?: "repo_dev" | "bundled_desktop" | "standalone";
+  localDiagnosticLogger?: LocalDiagnosticLogger;
   monorepoRoot?: string;
   onRequestServerRestart?: ServerRestartHook;
   runSelfRebuild?: SelfRebuildHook;
@@ -430,7 +432,7 @@ function logAuthRejection(
   statusCode: number,
 ): void {
   const candidates = extractCandidateSessionTokens(ctx, req);
-  logRuntimeEvent("warn", "http.auth", "auth_rejected", {
+  logRuntimeEvent("warn", "http.auth", "auth.rejected", {
     statusCode,
     code,
     method: req.method,
@@ -521,7 +523,12 @@ export function requirePermission(
     req.authUser = resolved.user;
     req.authSessionKind = resolved.sessionKind;
     const projectId = resolveProjectId ? resolveProjectId(req) : undefined;
-    assertUserPermission(ctx, resolved.user, permission, projectId);
+    try {
+      assertUserPermission(ctx, resolved.user, permission, projectId);
+    } catch (err) {
+      logAuthRejection(ctx, req, "FORBIDDEN", 403);
+      throw err;
+    }
   };
 }
 
@@ -582,14 +589,25 @@ export function applyWebGlSandboxSecurityHeaders(
 export function registerErrorHandler(app: FastifyInstance): void {
   app.setErrorHandler((err: unknown, req, reply) => {
     if (err instanceof AuthError || err instanceof ServiceError) {
-      if (err.statusCode === 401 || err.statusCode >= 500) {
-        logRuntimeEvent(err.statusCode >= 500 ? "error" : "warn", "http.error", "request_error", {
-          statusCode: err.statusCode,
-          code: err.code,
-          method: req.method,
-          path: sanitizeLogPath(req.url),
-          message: err.message,
-        });
+      if (
+        err.statusCode === 401 ||
+        err.statusCode === 403 ||
+        err.statusCode === 429 ||
+        err.statusCode >= 500
+      ) {
+        logRuntimeEvent(
+          err.statusCode >= 500 ? "error" : "warn",
+          err.statusCode >= 500 ? "http.error" : "http.auth",
+          err.statusCode >= 500 ? "system.http_error" : "auth.rejected",
+          {
+            statusCode: err.statusCode,
+            code: err.code,
+            method: req.method,
+            path: sanitizeLogPath(req.url),
+            message: err.message,
+            ...(err.statusCode >= 500 ? { error: err } : {}),
+          },
+        );
       }
       return reply.status(err.statusCode).send({
         error: err.code,
@@ -619,14 +637,25 @@ export function registerErrorHandler(app: FastifyInstance): void {
         fastifyErr.statusCode >= 400 && fastifyErr.statusCode < 600
           ? fastifyErr.statusCode
           : 500;
-      if (status === 401 || status >= 500) {
-        logRuntimeEvent(status >= 500 ? "error" : "warn", "http.error", "request_error", {
-          statusCode: status,
-          code: fastifyErr.code ?? "HTTP_ERROR",
-          method: req.method,
-          path: sanitizeLogPath(req.url),
-          message: fastifyErr.message ?? "Request failed",
-        });
+      if (
+        status === 401 ||
+        status === 403 ||
+        status === 429 ||
+        status >= 500
+      ) {
+        logRuntimeEvent(
+          status >= 500 ? "error" : "warn",
+          status >= 500 ? "http.error" : "http.auth",
+          status >= 500 ? "system.http_error" : "auth.rejected",
+          {
+            statusCode: status,
+            code: fastifyErr.code ?? "HTTP_ERROR",
+            method: req.method,
+            path: sanitizeLogPath(req.url),
+            message: fastifyErr.message ?? "Request failed",
+            ...(status >= 500 ? { error: err } : {}),
+          },
+        );
       }
       return reply.status(status).send({
         error: fastifyErr.code ?? "HTTP_ERROR",
@@ -634,11 +663,12 @@ export function registerErrorHandler(app: FastifyInstance): void {
       });
     }
 
-    logRuntimeEvent("error", "http.error", "unhandled_error", {
+    logRuntimeEvent("error", "http.error", "system.unhandled_error", {
       statusCode: 500,
       method: req.method,
       path: sanitizeLogPath(req.url),
       message: err instanceof Error ? err.message : String(err),
+      error: err,
     });
     return reply.status(500).send({
       error: "INTERNAL_ERROR",

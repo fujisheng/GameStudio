@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { WorkspaceSetupPolicy } from "@gamestudio/protocol";
 import { logRuntimeEvent } from "../../lib/runtime-log.js";
+import { getDefaultLocalDiagnosticLogger } from "../../diagnostics/index.js";
 import { buildSanitizedSubprocessEnv } from "../acp-client.js";
 
 export interface RunProjectWorktreeSetupHooksInput {
@@ -94,6 +95,16 @@ function resolveEffectiveSetupPolicy(
 export async function runProjectWorktreeSetupHooks(
   input: RunProjectWorktreeSetupHooksInput,
 ): Promise<RunProjectWorktreeSetupHooksResult> {
+  const setupSpan = getDefaultLocalDiagnosticLogger().startSpan({
+    domain: "worker",
+    event: "worker.workspace_setup",
+    level: "debug",
+    payload: {
+      phase: "setup_hooks",
+      branchName: input.branchName ?? null,
+      worktreePath: input.worktreePath,
+    },
+  });
   const effectivePolicy = resolveEffectiveSetupPolicy(
     input.setupPolicy,
     input.policyDefault,
@@ -102,6 +113,10 @@ export async function runProjectWorktreeSetupHooks(
     logRuntimeEvent("info", "worktree.setup", "setup_hook_skipped", {
       worktreePath: input.worktreePath,
       reason: "policy_skip",
+    });
+    setupSpan.end({
+      message: "setup hooks skipped by policy",
+      payload: { skipped: true, hooksExecuted: [] },
     });
     return { ran: false, skipped: true, hooksExecuted: [] };
   }
@@ -155,6 +170,7 @@ export async function runProjectWorktreeSetupHooks(
           worktreePath: wtReal,
           message: err instanceof Error ? err.message : String(err),
         });
+        setupSpan.fail(err, { payload: { hook: ".gamestudio/worktree-setup.sh" } });
         throw new Error(
           `Worktree setup hook failed (.gamestudio/worktree-setup.sh): ${err instanceof Error ? err.message : String(err)}`,
         );
@@ -186,6 +202,7 @@ export async function runProjectWorktreeSetupHooks(
         worktreePath: wtReal,
         message: err instanceof Error ? err.message : String(err),
       });
+      setupSpan.fail(err, { payload: { hook: ".gamestudio/worktree-setup.mjs" } });
       throw new Error(
         `Worktree setup hook failed (.gamestudio/worktree-setup.mjs): ${err instanceof Error ? err.message : String(err)}`,
       );
@@ -250,6 +267,7 @@ export async function runProjectWorktreeSetupHooks(
           worktreePath: wtReal,
           message: err instanceof Error ? err.message : String(err),
         });
+        setupSpan.fail(err, { payload: { hook: ".gamestudio/worktree-prepare.json" } });
         throw new Error(
           `Worktree prepare command failed (${item.command}): ${err instanceof Error ? err.message : String(err)}`,
         );
@@ -257,6 +275,14 @@ export async function runProjectWorktreeSetupHooks(
     }
   }
 
+  setupSpan.end({
+    message: hooksExecuted.length > 0 ? "setup hooks executed" : "no setup hooks found",
+    payload: {
+      ran: hooksExecuted.length > 0,
+      skipped: false,
+      hooksExecuted,
+    },
+  });
   return {
     ran: hooksExecuted.length > 0,
     skipped: false,

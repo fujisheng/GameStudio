@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OrgMessage, ProjectOrgMember, SupervisorMission, WorkerStreamEntry } from "@gamestudio/protocol";
 import {
@@ -15,6 +15,7 @@ import { SupervisorReportView } from "../src/components/v3/comm/SupervisorReport
 import { UnifiedSupervisorChatBody } from "../src/components/v3/comm/UnifiedSupervisorChatBody";
 import { WorkerSessionBreadcrumb } from "../src/components/WorkerSessionBreadcrumb";
 import { ExecutionTelemetryStrip } from "../src/components/execution/ExecutionTelemetryStrip";
+import { TaskProcessRecordsSection } from "../src/components/v3/board/TaskProcessRecordsSection";
 import { TaskPublishedDocsSection } from "../src/components/v3/board/TaskPublishedDocsSection";
 import { TaskSubtasksTreeSection } from "../src/components/v3/board/TaskSubtasksTreeSection";
 import {
@@ -94,6 +95,7 @@ function makeStreamEntry(overrides: Partial<WorkerStreamEntry>): WorkerStreamEnt
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  delete (window as unknown as Record<string, unknown>).gsDesktop;
   delete (window as unknown as Record<string, unknown>).gameStudioDesktop;
   setAppSessionToken(null);
   setServerBaseUrl("");
@@ -208,6 +210,7 @@ describe("Item 2 & 3: single active tasks card, no brief/mission strip, clean ou
           projectId: "proj-1",
           threadId: "thr-home",
           messageId: "omsg-9",
+          msgType: "report",
           ts: 12345,
         }),
       }),
@@ -647,5 +650,169 @@ describe("Item 8: desktop 401 silent refresh, identity dedup, preview sanitizati
     );
     const codeEl = screen.getByText("tkt-31f11f");
     expect(codeEl.className).toContain("whitespace-nowrap");
+  });
+
+  it("recovers 401 transparently via window.gsDesktop.refreshLocalDesktopAuth and invoke fallback", async () => {
+    const refreshMock = vi.fn().mockResolvedValue({ ok: true, sessionToken: "gs-fresh-token" });
+    (window as unknown as Record<string, unknown>).gsDesktop = {
+      refreshLocalDesktopAuth: refreshMock,
+    };
+    setServerBaseUrl("http://127.0.0.1:3900");
+    let calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        calls += 1;
+        if (calls <= 2) {
+          return new Response(
+            JSON.stringify({ error: "UNAUTHORIZED", message: "Authentication required" }),
+            { status: 401, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    const [r1, r2] = await Promise.all([
+      requestJson<{ ok: boolean }>("/api/projects"),
+      requestJson<{ ok: boolean }>("/api/users/me"),
+    ]);
+    expect(r1.ok).toBe(true);
+    expect(r2.ok).toBe(true);
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+    expect(refreshMock).toHaveBeenCalledWith("http://127.0.0.1:3900");
+
+    // Also test invoke("refresh_local_desktop_session") fallback when direct helper is absent
+    const invokeMock = vi.fn().mockResolvedValue({ ok: true, sessionToken: "invoked-token" });
+    (window as unknown as Record<string, unknown>).gsDesktop = {
+      invoke: invokeMock,
+    };
+    calls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        calls += 1;
+        if (calls === 1) {
+          return new Response(
+            JSON.stringify({ error: "UNAUTHORIZED", message: "Authentication required" }),
+            { status: 401, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+    const r3 = await requestJson<{ ok: boolean }>("/api/projects");
+    expect(r3.ok).toBe(true);
+    expect(invokeMock).toHaveBeenCalledWith("refresh_local_desktop_session", {
+      serverUrl: "http://127.0.0.1:3900",
+    });
+  });
+
+  it("renders persisted report media items inside TaskProcessRecordsSection and hides broken images", () => {
+    const onOpenTarget = vi.fn();
+    const { container } = render(
+      <>
+        <TaskPublishedDocsSection
+          projectId="proj-1"
+          itemId="wi-1"
+          publishedDocs={[]}
+          artThumbnails={[]}
+          linkPickerOpen={false}
+          onSetLinkPickerOpen={() => {}}
+          busy={false}
+          onOpenTarget={onOpenTarget}
+          onChanged={() => {}}
+        />
+        <TaskProcessRecordsSection
+          processRecords={[
+            {
+              id: "report:tkt-9",
+              kind: "task_report",
+              kindLabel: "交付报告",
+              title: "验收报告",
+              subtitle: null,
+              status: "completed",
+              updatedAt: 1000,
+              staysInTask: true,
+              openTarget: {
+                kind: "task_report",
+                projectId: "proj-1",
+                taskId: "tkt-9",
+                title: "验收报告",
+              },
+              mediaItems: [
+                {
+                  id: "m-inline-1",
+                  src: "/api/projects/proj-1/task-reports/tkt-9/media/shot-1.png",
+                  alt: "Shot 1",
+                  title: "Shot 1",
+                  sourcePath: "shot-1.png",
+                },
+              ],
+            },
+          ]}
+          reportMediaItems={[
+            {
+              id: "m-inline-1-dup",
+              src: "/api/projects/proj-1/task-reports/tkt-9/media/shot-1.png",
+              alt: "Shot 1",
+              title: "Shot 1",
+              sourcePath: "shot-1.png",
+            },
+            {
+              id: "m-extra-2",
+              src: "/api/projects/proj-1/task-reports/tkt-9/media/shot-2.png",
+              alt: "Shot 2",
+              title: "Shot 2",
+              sourcePath: "shot-2.png",
+            },
+          ]}
+          onOpenTarget={onOpenTarget}
+          onOpenSummary={() => {}}
+        />
+      </>,
+    );
+
+    expect(container.querySelector("[data-testid='work-detail-published-docs-section']")).toBeNull();
+    const inlineImg = screen.getByAltText("Shot 1") as HTMLImageElement;
+    const extraImg = screen.getByAltText("Shot 2") as HTMLImageElement;
+    expect(inlineImg.getAttribute("src")).toContain("/task-reports/tkt-9/media/shot-1.png");
+    expect(extraImg.getAttribute("src")).toContain("/task-reports/tkt-9/media/shot-2.png");
+    fireEvent.error(extraImg);
+    expect(screen.queryByAltText("Shot 2")).toBeNull();
+  });
+
+  it("hides preview CTA when outcome_card sets canPreview=false or isGamePreviewProject=false and shows branchCommitSha fallback", () => {
+    const msg = makeOrgMsg({
+      id: "omsg-outcome-seam3",
+      msgType: "report",
+      subject: "后端修复合入",
+      bodyMd: "已合入分支",
+      payload: {
+        cardKind: "outcome_card",
+        title: "修复本机鉴权",
+        canPreview: false,
+        isGamePreviewProject: false,
+        branchCommitSha: "abcdef1234567890",
+      },
+    });
+    const onOpenPreview = vi.fn();
+    render(
+      <OrgMessageCard
+        message={msg}
+        projectId="proj-1"
+        onOpenPreview={onOpenPreview}
+      />,
+    );
+    expect(screen.queryByText(/进入游戏预览/)).toBeNull();
+    expect(screen.getByTestId("org-msg-commit-omsg-outcome-seam3").textContent).toContain(
+      "分支提交 abcdef1",
+    );
   });
 });

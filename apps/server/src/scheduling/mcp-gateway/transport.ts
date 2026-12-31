@@ -9,6 +9,10 @@ import type {
   StudioPluginMcpCallerContext,
 } from "../../plugins/types.js";
 import { ServiceError } from "../../services/json-helpers.js";
+import {
+  getDefaultLocalDiagnosticLogger,
+  redactSensitiveValue,
+} from "../../diagnostics/index.js";
 import type { SessionRole } from "../runtime-driver.js";
 import {
   BOT_TOOLS,
@@ -730,6 +734,18 @@ async function handleJsonRpcMessage(
           : allowedBotToolNames
             ? BOT_TOOLS.filter((t) => allowedBotToolNames.has(t.name))
             : TOOLS_BY_ROLE[session.role];
+      if (session.role === "worker") {
+        getDefaultLocalDiagnosticLogger().logDebug({
+          domain: "worker",
+          event: "worker.tools_injected",
+          projectId: session.projectId,
+          ticketId: session.ticketId,
+          payload: {
+            source: "mcp_tools_list",
+            tools: tools.map((t) => t.name),
+          },
+        });
+      }
       return {
         jsonrpc: "2.0",
         id: req.id,
@@ -762,8 +778,27 @@ async function handleJsonRpcMessage(
         };
       }
 
+      const isWorkerCall = session.role === "worker";
+      const isCoordCall =
+        session.role === "coordinator" || session.role === "global_coordinator";
+      const mcpToolSpan =
+        isWorkerCall || isCoordCall
+          ? getDefaultLocalDiagnosticLogger().startSpan({
+              domain: isWorkerCall ? "worker" : "orchestrator",
+              event: isWorkerCall ? "worker.tool_call" : "turn.tool_call",
+              level: "debug",
+              projectId: session.projectId,
+              ticketId: session.ticketId,
+              payload: {
+                toolName,
+                role: session.role,
+                argsSummary: redactSensitiveValue(args),
+              },
+            })
+          : null;
       try {
         const result = await state.executeTool(session, toolName, args);
+        mcpToolSpan?.end({ payload: { toolName, status: "ok" } });
         return {
           jsonrpc: "2.0",
           id: req.id,
@@ -772,6 +807,7 @@ async function handleJsonRpcMessage(
           },
         };
       } catch (err) {
+        mcpToolSpan?.fail(err, { payload: { toolName, status: "error" } });
         const message =
           err instanceof z.ZodError
             ? `Invalid arguments for '${toolName}': ${err.issues

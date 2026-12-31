@@ -538,6 +538,7 @@ export function WorkItemDetailCanvas({
         decisions: [],
         publishedDocs: [],
         processRecords: [],
+        reportMediaItems: [],
       };
     }
     const safeDetail: WorkItemDetail = detail ?? {
@@ -1560,6 +1561,7 @@ export function WorkItemDetailCanvas({
                         ? qaProcessThumbnails
                         : [...artThumbnails, ...qaProcessThumbnails]
                     }
+                    reportMediaItems={viewModel.reportMediaItems ?? []}
                     onOpenTarget={handleOpenTarget}
                     onOpenSummary={handleOpenSummary}
                   />

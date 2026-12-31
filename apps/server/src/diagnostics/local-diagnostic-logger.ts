@@ -275,15 +275,22 @@ export function resolveBuildLogMode(
     ?.trim()
     .toLowerCase();
 
-  // 1. 发布态硬锁优先级最高，防止被其他开发开关绕过
+  // 1. 无条件发布硬锁优先级最高，防止被任何开发开关绕过
   if (
     isTruthyFlag(env.GAMESTUDIO_RELEASE_BUILD) ||
-    buildModeEnv === "release" ||
+    buildModeEnv === "release"
+  ) {
+    return "release";
+  }
+
+  // 1b. 打包运行态默认锁定为 release，仅显式 GAMESTUDIO_LOCAL_DEBUG_LOG=1 时允许本地调试诊断
+  const localDebugOverride = isTruthyFlag(env.GAMESTUDIO_LOCAL_DEBUG_LOG);
+  if (
     isTruthyFlag(env.GAMESTUDIO_PACKAGED) ||
     runtimeMode === "bundled_desktop" ||
     runtimeMode === "packaged"
   ) {
-    return "release";
+    return localDebugOverride ? "dev" : "release";
   }
 
   // 2. 无发布硬锁时允许显式开发调试模式
@@ -299,7 +306,7 @@ export function resolveBuildLogMode(
   const moduleFilePath = options.moduleFilePath ?? fileURLToPath(import.meta.url);
   const normalizedModulePath = moduleFilePath.replace(/\\/g, "/");
   if (PACKAGED_PATH_RE.test(normalizedModulePath)) {
-    return "release";
+    return localDebugOverride ? "dev" : "release";
   }
 
   // 4. 源码仓库检出态检测；无法确认处于源码调试态时按 release  fail-closed
@@ -324,7 +331,9 @@ export function resolveDefaultLogsDir(
   const baseDataDir =
     options.dataDir?.trim() ||
     env.STUDIO_DATA_DIR?.trim() ||
-    path.join(os.homedir(), ".gamestudio");
+    (env.VITEST
+      ? path.join(env.TMPDIR?.trim() || os.tmpdir(), "gamestudio-vitest-diag")
+      : path.join(os.homedir(), ".gamestudio"));
   return mode === "release"
     ? path.join(baseDataDir, "logs")
     : path.join(baseDataDir, "logs", "diagnostics");
@@ -883,6 +892,21 @@ export function getDefaultLocalDiagnosticLogger(
     defaultLoggerInstance = new LocalDiagnosticLogger(options);
   }
   return defaultLoggerInstance;
+}
+
+/** 配置并替换进程级默认本地诊断日志单例 */
+export function configureDefaultLocalDiagnosticLogger(
+  options: LocalDiagnosticLoggerOptions = {},
+): LocalDiagnosticLogger {
+  defaultLoggerInstance = new LocalDiagnosticLogger(options);
+  return defaultLoggerInstance;
+}
+
+/** 直接设置或清空进程级默认本地诊断日志单例 */
+export function setDefaultLocalDiagnosticLogger(
+  logger: LocalDiagnosticLogger | null,
+): void {
+  defaultLoggerInstance = logger;
 }
 
 /** 重置进程级默认单例（主要用于隔离测试） */

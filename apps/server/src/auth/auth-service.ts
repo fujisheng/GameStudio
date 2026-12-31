@@ -21,6 +21,7 @@ import {
 } from "@gamestudio/protocol";
 import { ServiceError, parseJson, stringifyJson } from "../services/json-helpers.js";
 import type { ServerConfig } from "../config.js";
+import { getDefaultLocalDiagnosticLogger } from "../diagnostics/index.js";
 import { hashPassword, verifyPassword } from "./password.js";
 import { AuthError, generateOpaqueToken, hashToken } from "./tokens.js";
 
@@ -676,6 +677,17 @@ export class AuthService {
         .run(owner.id, targetUa, now, owner.id, targetUa, now, maxRetained);
       return issued;
     })();
+    getDefaultLocalDiagnosticLogger().logInfo({
+      domain: "system",
+      event: "auth.local_desktop_issued",
+      message: "Issued local desktop session",
+      payload: {
+        userId: owner.id,
+        clientKind,
+        maxRetained,
+        expiresAt: created.expiresAt,
+      },
+    });
     return {
       ...created,
       user: owner,

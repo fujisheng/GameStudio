@@ -1981,14 +1981,28 @@ const UNAUTHORIZED_IGNORED_AUTH_PATHS = new Set<string>([
 ]);
 
 interface DesktopAuthRefreshBridge {
-  refreshLocalDesktopAuth?: () => Promise<{ ok?: boolean; sessionToken?: string | null } | boolean | void>;
+  refreshLocalDesktopAuth?: (
+    serverUrl?: string,
+  ) => Promise<{ ok?: boolean; sessionToken?: string | null } | boolean | void>;
+  refreshLocalDesktopSession?: (
+    serverUrl?: string,
+  ) => Promise<{ ok?: boolean; sessionToken?: string | null } | boolean | void>;
+  invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 }
 
 function getDesktopAuthRefreshBridge(): DesktopAuthRefreshBridge | null {
   if (typeof window === "undefined") return null;
-  const candidate = (window as unknown as { gameStudioDesktop?: unknown }).gameStudioDesktop;
-  if (candidate && typeof candidate === "object") {
-    return candidate as DesktopAuthRefreshBridge;
+  const win = window as unknown as {
+    gsDesktop?: unknown;
+    gameStudioDesktop?: unknown;
+  };
+  const primary = win.gsDesktop;
+  if (primary && typeof primary === "object") {
+    return primary as DesktopAuthRefreshBridge;
+  }
+  const legacy = win.gameStudioDesktop;
+  if (legacy && typeof legacy === "object") {
+    return legacy as DesktopAuthRefreshBridge;
   }
   return null;
 }
@@ -2027,13 +2041,20 @@ let inFlightDesktopAuthRefresh: Promise<boolean> | null = null;
 /**
  * 桌面端/本机回环环境单飞静默续期：
  * - 并发多个 401 仅触发一次续期请求；
- * - 优先调用 Electron 预加载桥 `window.gameStudioDesktop.refreshLocalDesktopAuth`，
- *   其次回退至 `bootstrapLocalDesktopSession` / 本机 `POST /api/auth/local-desktop-bootstrap`。
+ * - 优先调用 Electron 预加载桥 `window.gsDesktop.refreshLocalDesktopAuth` /
+ *   `refreshLocalDesktopSession` / `invoke("refresh_local_desktop_session")`，
+ *   兼容旧 `window.gameStudioDesktop`，其次回退至 `bootstrapLocalDesktopSession` /
+ *   本机 `POST /api/auth/local-desktop-bootstrap`。
  */
 export async function trySilentLocalDesktopReauth(): Promise<boolean> {
   if (isLocalAutoAuthPausedForSwitch()) return false;
   const bridge = getDesktopAuthRefreshBridge();
-  const hasBridge = typeof bridge?.refreshLocalDesktopAuth === "function";
+  const hasBridge = Boolean(
+    bridge &&
+      (typeof bridge.refreshLocalDesktopAuth === "function" ||
+        typeof bridge.refreshLocalDesktopSession === "function" ||
+        typeof bridge.invoke === "function"),
+  );
   const inDesktop = isElectronRuntime() || isDesktopRuntime();
   const inLoopback = isLocalLoopbackServerUrl();
   if (!hasBridge && !inDesktop && !inLoopback) {
@@ -2044,13 +2065,25 @@ export async function trySilentLocalDesktopReauth(): Promise<boolean> {
   }
   inFlightDesktopAuthRefresh = (async () => {
     try {
-      if (hasBridge && bridge?.refreshLocalDesktopAuth) {
-        const res = await bridge.refreshLocalDesktopAuth();
+      const serverUrl = getServerBaseUrl();
+      if (hasBridge && bridge) {
+        let res: unknown;
+        if (typeof bridge.refreshLocalDesktopAuth === "function") {
+          res = await bridge.refreshLocalDesktopAuth(serverUrl || undefined);
+        } else if (typeof bridge.refreshLocalDesktopSession === "function") {
+          res = await bridge.refreshLocalDesktopSession(serverUrl || undefined);
+        } else if (typeof bridge.invoke === "function") {
+          res = await bridge.invoke(
+            "refresh_local_desktop_session",
+            serverUrl ? { serverUrl } : {},
+          );
+        }
         if (res === false) return false;
         if (res && typeof res === "object") {
-          if (res.ok === false) return false;
-          if (typeof res.sessionToken === "string" && res.sessionToken.trim()) {
-            setAppSessionToken(res.sessionToken.trim());
+          const obj = res as { ok?: unknown; sessionToken?: unknown };
+          if (obj.ok === false) return false;
+          if (typeof obj.sessionToken === "string" && obj.sessionToken.trim()) {
+            setAppSessionToken(obj.sessionToken.trim());
           }
         }
         return true;

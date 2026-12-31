@@ -968,10 +968,12 @@ export async function finalizeMergeOutcome(
         : `工单「${t.title}」已通过 ${result.tier} 门禁验证并自动合入主干（${commitDesc}），临时 Worktree 已清理。`;
     logRuntimeEvent("info", "merge.queue", "merged", {
       projectId,
+      workItemId: t.itemId ?? null,
       ticketId,
       tier: result.tier,
       mergeCommitSha: result.mergedCommitSha,
       branchCommitSha: branchSha,
+      message: `Ticket merged (${result.tier})`,
     });
     host.recordTicketCompletionAndMaybeSynthesizeOutcome(projectId, t, {
       title: `已合入主干：${t.title}`,
@@ -992,6 +994,7 @@ export async function finalizeMergeOutcome(
   } else if (result.status === "needs_human" && t) {
     logRuntimeEvent("warn", "merge.queue", "blocked_needs_human", {
       projectId,
+      workItemId: t.itemId ?? null,
       ticketId,
       reason: result.lastError ?? "合并审批或冲突裁决",
     });

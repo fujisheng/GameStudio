@@ -12,16 +12,19 @@ const LOG_FILE_RE = /^(diag|error)-(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.ndjson$/;
 
 const STATUS_RANK = {
   backlog: 0,
+  planned: 1,
   todo: 1,
   ready: 1,
   in_progress: 2,
   active: 2,
   review: 3,
   in_review: 3,
+  reviewing: 3,
   verification: 3,
   done: 4,
   completed: 4,
   closed: 4,
+  canceled: 4,
   cancelled: 4,
 };
 

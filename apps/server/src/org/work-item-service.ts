@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type Database from "better-sqlite3";
+import { getDefaultLocalDiagnosticLogger } from "../diagnostics/index.js";
 import {
   AddWorkItemDependencyInputSchema,
   AskHumanWorkItemInputSchema,
@@ -1293,6 +1294,12 @@ export class WorkItemService {
     const member = this.memberIdentityService.getMemberById(memberId);
     if (member?.userId) {
       this.options.onInboxUpdated?.(member.userId);
+      getDefaultLocalDiagnosticLogger().logDebug({
+        domain: "work_item",
+        event: "work_item.inbox_notified",
+        memberId,
+        payload: { userId: member.userId },
+      });
     }
   }
 
@@ -2377,6 +2384,21 @@ export class WorkItemService {
     })();
 
     const created = this.emitUpdated(projectId, id);
+    getDefaultLocalDiagnosticLogger().logInfo({
+      domain: "work_item",
+      event: "work_item.created",
+      projectId,
+      workItemId: id,
+      memberId: actor.memberId ?? undefined,
+      payload: {
+        title: created.title,
+        status: created.status,
+        lifecycleStage: created.lifecycleStage,
+        itemType: created.itemType,
+        priority: created.priority,
+        source: "create_work_item",
+      },
+    });
     if (created.assigneeMemberId) {
       this.notifyMemberInbox(created.assigneeMemberId);
       this.maybeTriggerAssigneeWake(created, actor, rawNotify);
@@ -2486,6 +2508,22 @@ export class WorkItemService {
         this.recordEvent(itemId, "progress", actor, "", {
           from: existing.progress_pct,
           to: data.progressPct,
+        });
+        getDefaultLocalDiagnosticLogger().logDebug({
+          domain: "work_item",
+          event: "work_item.status_changed",
+          projectId,
+          workItemId: itemId,
+          memberId: actor.memberId ?? undefined,
+          payload: {
+            from: existing.status,
+            to: existing.status,
+            fromProgress: existing.progress_pct,
+            toProgress: data.progressPct,
+            actorMemberId: actor.memberId ?? null,
+            actorUserId: actor.userId ?? null,
+            triggerSource: "update_progress",
+          },
         });
       }
       return notifyTarget;
@@ -2781,6 +2819,24 @@ export class WorkItemService {
         ...(nextLifecycleStage === "reviewing" ? { action: "submit_for_review" } : {}),
         force: data.force === true,
       });
+      getDefaultLocalDiagnosticLogger().logInfo({
+        domain: "work_item",
+        event: "work_item.status_changed",
+        projectId,
+        workItemId: itemId,
+        memberId: actor.memberId ?? undefined,
+        payload: {
+          from: existing.status,
+          to: data.toStatus,
+          fromStage: existing.lifecycle_stage ?? null,
+          toStage: nextLifecycleStage,
+          fromProgress: existing.progress_pct,
+          toProgress: progressPct,
+          actorMemberId: actor.memberId ?? null,
+          actorUserId: actor.userId ?? null,
+          triggerSource: "transition",
+        },
+      });
     })();
     const updated = this.emitUpdated(projectId, itemId);
     if (data.toStatus === "done" || data.toStatus === "canceled") {
@@ -2886,6 +2942,22 @@ export class WorkItemService {
         lifecycleStage: "reviewing",
         reportTaskId: data.reportTaskId ?? null,
       });
+      getDefaultLocalDiagnosticLogger().logInfo({
+        domain: "work_item",
+        event: "work_item.status_changed",
+        projectId,
+        workItemId: itemId,
+        memberId: actor.memberId ?? undefined,
+        payload: {
+          from: existing.status,
+          to: "in_progress",
+          fromStage: existing.lifecycle_stage ?? null,
+          toStage: "reviewing",
+          actorMemberId: actor.memberId ?? null,
+          actorUserId: actor.userId ?? null,
+          triggerSource: "submit_for_review",
+        },
+      });
     })();
     const updated = this.emitUpdated(projectId, itemId);
     this.maybeTriggerWorkItemSettled(updated, actor);
@@ -2987,6 +3059,24 @@ export class WorkItemService {
         reviewPolicy,
         force: data.force === true,
       });
+      getDefaultLocalDiagnosticLogger().logInfo({
+        domain: "work_item",
+        event: "work_item.status_changed",
+        projectId,
+        workItemId: itemId,
+        memberId: actor.memberId ?? undefined,
+        payload: {
+          from: existing.status,
+          to: "done",
+          fromStage: existing.lifecycle_stage ?? null,
+          toStage: "completed",
+          fromProgress: existing.progress_pct,
+          toProgress: 100,
+          actorMemberId: actor.memberId ?? null,
+          actorUserId: actor.userId ?? null,
+          triggerSource: "complete",
+        },
+      });
     })();
     const updated = this.emitUpdated(projectId, itemId);
     this.options.onWorkItemClosed?.(updated);
@@ -3081,6 +3171,21 @@ export class WorkItemService {
         needsYouMemberId: nextTargetMemberId,
         options: data.options,
         ...(meta?.guardrailFallback ? { guardrailFallback: true } : {}),
+      });
+      getDefaultLocalDiagnosticLogger().logInfo({
+        domain: "work_item",
+        event: "work_item.status_changed",
+        projectId,
+        workItemId: itemId,
+        memberId: actor.memberId ?? undefined,
+        payload: {
+          from: existing.status,
+          to: "needs_you",
+          actorMemberId: actor.memberId ?? null,
+          actorUserId: actor.userId ?? null,
+          needsYouMemberId: nextTargetMemberId,
+          triggerSource: "ask_human",
+        },
       });
       return nextTargetMemberId;
     })();
@@ -3541,6 +3646,19 @@ export class WorkItemService {
       );
 
     this.emitUpdated(projectId, itemId);
+    getDefaultLocalDiagnosticLogger().logInfo({
+      domain: "work_item",
+      event: "work_item.decision_recorded",
+      projectId,
+      workItemId: itemId,
+      memberId: actor.memberId ?? undefined,
+      payload: {
+        decisionId: id,
+        title: data.title,
+        status: data.status,
+        action: "created",
+      },
+    });
     return TaskDecisionRecordSchema.parse({
       id,
       workItemId: itemId,
@@ -3651,6 +3769,19 @@ export class WorkItemService {
       );
 
     this.emitUpdated(projectId, itemId);
+    getDefaultLocalDiagnosticLogger().logInfo({
+      domain: "work_item",
+      event: "work_item.decision_recorded",
+      projectId,
+      workItemId: itemId,
+      memberId: actor.memberId ?? undefined,
+      payload: {
+        decisionId: existing.id,
+        title: nextTitle,
+        status: nextStatus,
+        action: "updated",
+      },
+    });
     const parsedOptions = nextOptionsJson
       ? parseJson<TaskDecisionOption[]>(nextOptionsJson, [])
       : undefined;
@@ -3806,6 +3937,14 @@ export class WorkItemService {
       });
     })();
     this.emitUpdated(projectId, itemId);
+    getDefaultLocalDiagnosticLogger().logDebug({
+      domain: "work_item",
+      event: "work_item.doc_linked",
+      projectId,
+      workItemId: itemId,
+      memberId: actor.memberId ?? undefined,
+      payload: { docPath: cleanPath, category, role, source: "explicit" },
+    });
     return TaskPublishedDocLinkSchema.parse({
       docPath: cleanPath,
       title,
@@ -4312,6 +4451,20 @@ export class WorkItemService {
         requesterMemberId: resolvedRequester,
         originThreadId: resolvedOriginThreadId,
       });
+      getDefaultLocalDiagnosticLogger().logInfo({
+        domain: "work_item",
+        event: "work_item.created",
+        projectId: input.projectId,
+        workItemId: id,
+        ticketId: input.ticketId,
+        memberId: resolvedInitiator ?? undefined,
+        payload: {
+          title: input.title,
+          status: "in_progress",
+          lifecycleStage: "executing",
+          source: input.source ?? "bot_dispatch",
+        },
+      });
       return id;
     })();
 
@@ -4545,6 +4698,20 @@ export class WorkItemService {
         status: initialStatus,
         lifecycleStage: initialStage,
         reviewPolicy,
+      });
+      getDefaultLocalDiagnosticLogger().logInfo({
+        domain: "work_item",
+        event: "work_item.created",
+        projectId,
+        workItemId: id,
+        ticketId: jobId,
+        memberId: actor.memberId ?? undefined,
+        payload: {
+          title,
+          status: initialStatus,
+          lifecycleStage: initialStage,
+          source: "convert_session",
+        },
       });
       this.recordEvent(id, "link", actor, jobId, {
         kind: "ticket",

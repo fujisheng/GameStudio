@@ -262,7 +262,7 @@ function rejectUpgrade(
   code: string,
   reqPath?: string,
 ): void {
-  logRuntimeEvent("warn", "ws.hub", "upgrade_rejected", {
+  logRuntimeEvent("warn", "ws.hub", "auth.rejected", {
     statusCode,
     code,
     path: sanitizeLogPath(reqPath),
@@ -336,21 +336,24 @@ export class WsHub {
       Math.trunc(deps.maxPendingRunMessages ?? DEFAULT_MAX_PENDING_RUN_MESSAGES),
     );
     this.runnerWss.on("error", (err) => {
-      logRuntimeEvent("warn", "ws.hub", "wss_error", {
+      logRuntimeEvent("error", "ws.hub", "ws.error", {
         channel: "runner",
         message: err instanceof Error ? err.message : String(err),
+        error: err,
       });
     });
     this.clientWss.on("error", (err) => {
-      logRuntimeEvent("warn", "ws.hub", "wss_error", {
+      logRuntimeEvent("error", "ws.hub", "ws.error", {
         channel: "client",
         message: err instanceof Error ? err.message : String(err),
+        error: err,
       });
     });
     this.pluginWss.on("error", (err) => {
-      logRuntimeEvent("warn", "ws.hub", "wss_error", {
+      logRuntimeEvent("error", "ws.hub", "ws.error", {
         channel: "plugin",
         message: err instanceof Error ? err.message : String(err),
+        error: err,
       });
     });
   }
@@ -1604,7 +1607,14 @@ export class WsHub {
       this.runnerMessageChains.set(ws, next);
     });
 
-    ws.on("close", () => {
+    ws.on("close", (code, reason) => {
+      if (code !== 1000 && code !== 1001 && code !== 1005) {
+        logRuntimeEvent("warn", "ws.hub", "ws.abnormal_close", {
+          channel: "runner",
+          code,
+          reason: reason?.toString("utf8") || undefined,
+        });
+      }
       this.activeRunnerSockets.delete(ws);
       const currentState = this.runnerStates.get(ws);
       const runnerId = currentState?.runnerId;
@@ -1707,7 +1717,14 @@ export class WsHub {
       }
     });
 
-    ws.on("close", () => {
+    ws.on("close", (code, reason) => {
+      if (code !== 1000 && code !== 1001 && code !== 1005) {
+        logRuntimeEvent("warn", "ws.hub", "ws.abnormal_close", {
+          channel: "client",
+          code,
+          reason: reason?.toString("utf8") || undefined,
+        });
+      }
       this.clientSockets.delete(ws);
     });
   }

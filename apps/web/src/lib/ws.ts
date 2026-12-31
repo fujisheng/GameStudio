@@ -5,17 +5,9 @@ export type WsConnectionStatus = "connecting" | "connected" | "disconnected";
 
 const RECONNECT_BACKOFF_MS = [1000, 2000, 5000, 15000];
 
-export interface OrgMessageUpdatedWsEvent {
-  type: "org.message.updated";
-  projectId: string;
-  threadId?: string;
-  messageId?: string;
-  ts?: number;
-}
+export type StudioWsEvent = ServerToWebEvent;
 
-export type StudioWsEvent = ServerToWebEvent | OrgMessageUpdatedWsEvent;
-
-export type WsEventListener = (event: StudioWsEvent) => void;
+export type WsEventListener = (event: ServerToWebEvent) => void;
 export type WsStatusListener = (status: WsConnectionStatus) => void;
 export type WsRevokedListener = (reason: string) => void;
 
@@ -129,30 +121,6 @@ export class StudioWsClient {
       }
       const parsed = ServerToWebEventSchema.safeParse(raw);
       if (!parsed.success) {
-        if (
-          raw &&
-          typeof raw === "object" &&
-          (raw as { type?: unknown }).type === "org.message.updated" &&
-          typeof (raw as { projectId?: unknown }).projectId === "string" &&
-          (raw as { projectId: string }).projectId.trim()
-        ) {
-          const rec = raw as {
-            projectId: string;
-            threadId?: unknown;
-            messageId?: unknown;
-            ts?: unknown;
-          };
-          const updatedEvent: OrgMessageUpdatedWsEvent = {
-            type: "org.message.updated",
-            projectId: rec.projectId.trim(),
-            ...(typeof rec.threadId === "string" ? { threadId: rec.threadId } : {}),
-            ...(typeof rec.messageId === "string" ? { messageId: rec.messageId } : {}),
-            ...(typeof rec.ts === "number" ? { ts: rec.ts } : {}),
-          };
-          for (const listener of this.eventListeners) {
-            listener(updatedEvent);
-          }
-        }
         return;
       }
       for (const listener of this.eventListeners) {
