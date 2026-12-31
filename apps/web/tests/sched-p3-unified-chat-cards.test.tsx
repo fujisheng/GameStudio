@@ -1141,9 +1141,8 @@ describe("Phase 3 (2/3) unified chat cards, dynamic groups, brief progress & run
         </RightDockActionsContext.Provider>,
       );
 
-      expect(screen.getByTestId("member-chat-mission-strip")).toHaveTextContent("战斗手感调优");
-      expect(screen.getByTestId("member-chat-mission-tokens")).toHaveTextContent("协调 2.4k (20%)");
-      expect(screen.getByTestId("member-chat-mission-tokens")).toHaveTextContent("执行 9.6k (80%)");
+      // Item 128 Track 2: MemberChatView removes SupervisorMissionStrip even when active mission exists
+      expect(screen.queryByTestId("member-chat-mission-strip")).toBeNull();
 
       // Send behavior stays clean for plain text
       fireEvent.change(screen.getByTestId("member-chat-input"), { target: { value: "收到" } });
@@ -1201,7 +1200,22 @@ describe("Phase 3 (2/3) unified chat cards, dynamic groups, brief progress & run
         </RightDockActionsContext.Provider>,
       );
 
-      const card = screen.getByTestId("supervisor-brief-card");
+      // Item 128 Track 2: SupervisorReportView removes inline SupervisorBriefCard
+      expect(screen.queryByTestId("supervisor-brief-card")).toBeNull();
+
+      // Standalone SupervisorBriefCard still renders inline mission progress & token split
+      const standalone = render(
+        <RightDockActionsContext.Provider value={makeDockActions()}>
+          <SupervisorBriefCard
+            projectId="p-1"
+            directorMember={DIRECTOR}
+            initialDigest={EMPTY_DIGEST}
+            needsYouItems={[]}
+            missions={[activeMission]}
+          />
+        </RightDockActionsContext.Provider>,
+      );
+      const card = within(standalone.container).getByTestId("supervisor-brief-card");
       expect(card).toHaveAttribute("data-brief-placement", "inline-message");
       expect(within(card).getByTestId("supervisor-brief-mission-summary")).toHaveTextContent(
         "关卡白盒联调",
@@ -1210,6 +1224,7 @@ describe("Phase 3 (2/3) unified chat cards, dynamic groups, brief progress & run
       expect(tokenEl).toHaveTextContent("协调 2k");
       expect(tokenEl).toHaveTextContent("执行 8k");
       expect(tokenEl).toHaveTextContent("缓存命中 40%");
+      standalone.unmount();
     });
   });
 

@@ -698,6 +698,14 @@ export interface OrgMessageBusOptions {
     userId: string,
     payload: { projectId: string; threadId: string; messageId: string; msgType: string; ts: number },
   ) => void;
+  onProjectMessageUpdated?: (
+    projectId: string,
+    payload: { threadId: string; messageId: string; msgType: string; ts: number },
+  ) => void;
+  onUserMessageUpdated?: (
+    userId: string,
+    payload: { projectId: string; threadId: string; messageId: string; msgType: string; ts: number },
+  ) => void;
   onInboxUpdated?: (userId: string) => void;
   onBotWakeRequested?: (payload: {
     projectId: string;
@@ -3189,15 +3197,32 @@ export class OrgMessageBus {
             )
             .all(...participantIds) as Array<{ user_id: string }>;
           for (const u of userRows) {
-            this.options.onUserMessageCreated?.(u.user_id, {
-              projectId: input.projectId,
-              threadId: result.threadId,
-              messageId: result.message.id,
-              msgType: result.message.msgType,
-              ts: result.message.createdAt,
-            });
+            if (result.updated && !result.created) {
+              this.options.onUserMessageUpdated?.(u.user_id, {
+                projectId: input.projectId,
+                threadId: result.threadId,
+                messageId: result.message.id,
+                msgType: result.message.msgType,
+                ts: Date.now(),
+              });
+            } else {
+              this.options.onUserMessageCreated?.(u.user_id, {
+                projectId: input.projectId,
+                threadId: result.threadId,
+                messageId: result.message.id,
+                msgType: result.message.msgType,
+                ts: result.message.createdAt,
+              });
+            }
           }
         }
+      } else if (result.updated && !result.created) {
+        this.options.onProjectMessageUpdated?.(input.projectId, {
+          threadId: result.threadId,
+          messageId: result.message.id,
+          msgType: result.message.msgType,
+          ts: Date.now(),
+        });
       } else {
         this.options.onProjectMessageCreated?.(input.projectId, {
           threadId: result.threadId,

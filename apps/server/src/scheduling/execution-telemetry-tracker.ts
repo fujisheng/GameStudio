@@ -217,7 +217,7 @@ export function buildRecoveryActionsForPhase(
           kind: "upgrade_workspace",
           label: "切换稀疏工作区重试",
           primary: true,
-          targetWorkspaceMode: opts?.targetWorkspaceMode ?? "sparse_worktree",
+          targetWorkspaceMode: opts?.targetWorkspaceMode ?? "full_worktree",
         },
         {
           kind: "retry_now",

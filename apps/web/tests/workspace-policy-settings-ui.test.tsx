@@ -207,7 +207,7 @@ describe("Wave 2C — Workspace Policy Settings UI (Desktop + Mobile)", () => {
     );
 
     const summary = await screen.findByTestId("mobile-team-workspace-policy-summary");
-    expect(summary).toHaveTextContent("工作区：自适应 · 跳过 LFS");
+    expect(summary).toHaveTextContent("工作区：完整 · 跳过 LFS");
     const toggle = screen.getByTestId("mobile-team-advanced-policy-toggle");
     expect(toggle.className).toContain("min-h-[44px]");
     fireEvent.click(toggle);

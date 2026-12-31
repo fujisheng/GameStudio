@@ -56,13 +56,20 @@ function sanitizeHumanRoleTitle(raw: string | null | undefined): string | null {
   return cleaned;
 }
 
+function normalizeComparableIdentityLabel(raw: string): string {
+  return raw.trim().replace(/\s+/g, "").replaceAll("项目总管", "项目主管").toLowerCase();
+}
+
 function normalizeDisplayNameAndTitle(
   displayName: string,
   roleTitle: string | null,
 ): { displayName: string; roleTitle: string | null } {
   const cleanName = displayName.trim();
   const cleanTitle = sanitizeRoleTitle(roleTitle);
-  if (cleanTitle && cleanTitle === cleanName) {
+  if (
+    cleanTitle &&
+    normalizeComparableIdentityLabel(cleanTitle) === normalizeComparableIdentityLabel(cleanName)
+  ) {
     return { displayName: cleanName, roleTitle: null };
   }
   return { displayName: cleanName, roleTitle: cleanTitle };
@@ -292,7 +299,11 @@ export function ChatSenderHeaderLine({
   className = "",
 }: ChatSenderHeaderLineProps) {
   const cleanTitle = sanitizeRoleTitle(roleTitle);
-  const showTitle = Boolean(cleanTitle && cleanTitle !== displayName.trim());
+  const showTitle = Boolean(
+    cleanTitle &&
+      normalizeComparableIdentityLabel(cleanTitle) !==
+        normalizeComparableIdentityLabel(displayName),
+  );
 
   const nameNode = onClickName ? (
     <button

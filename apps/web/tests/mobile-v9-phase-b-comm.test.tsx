@@ -844,10 +844,7 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
         />
       </StudioContext.Provider>,
     );
-    const strip = screen.getByTestId("member-chat-mission-strip");
-    expect(strip.className).toContain("flex-col");
-    expect(strip.className).toContain("sm:flex-row");
-    expect(within(strip).getByTestId("member-chat-mission-tokens")).toHaveTextContent("协调 4.2k (18%)");
+    expect(screen.queryByTestId("member-chat-mission-strip")).toBeNull();
   });
 
   it("renders ComposerPlusMenu as a Bottom Sheet on 390px and keeps desktop 1440px view unchanged", async () => {

@@ -1170,7 +1170,8 @@ export function useConnectionSlice({
           studioInvalidationBus.invalidate("org_members", ev.projectId, "ws_org_member");
           break;
         }
-        case "org.message.created": {
+        case "org.message.created":
+        case "org.message.updated": {
           studioInvalidationBus.invalidateMany([
             { domain: "org_messages", scopeKey: ev.projectId, reason: "ws_org_message" },
             { domain: "org_inbox", reason: "ws_org_message" },

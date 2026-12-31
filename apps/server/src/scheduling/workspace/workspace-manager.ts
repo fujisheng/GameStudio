@@ -19,10 +19,13 @@ import {
   type WorkspaceLfsMode,
   type WorkspaceModeV2,
   type WorkspacePolicyConfig,
+  type WorkspaceSetupPolicy,
   type WorkspaceUpgradeEvent,
   type WorkspaceUpgradeTriggerSource,
 } from "@gamestudio/protocol";
+import { logRuntimeEvent } from "../../lib/runtime-log.js";
 import { ServiceError } from "../../services/json-helpers.js";
+import { runProjectWorktreeSetupHooks } from "./worktree-setup-hooks.js";
 import {
   extractShortTicketId,
   resolveNodeModulesSymlinkType,
@@ -221,6 +224,7 @@ export interface PrepareWorkspaceParams {
   lfsIncludePaths?: string[];
   useNoCone?: boolean;
   skipSubmodules?: boolean;
+  setupPolicy?: WorkspaceSetupPolicy;
   userExplicitFullCheckout?: boolean;
   onProgress?: (event: WorkspaceProgressEvent) => void;
 }
@@ -451,8 +455,10 @@ function rowToUpgradeEvent(row: WorkspaceUpgradeEventRow): WorkspaceUpgradeEvent
 function formatFullCheckoutReason(
   codeRaw: FullCheckoutReasonCode | string | null | undefined,
   detail?: string | null,
+  options?: { allowDefault?: boolean },
 ): string {
-  const trimmed = (codeRaw ?? "").trim();
+  const allowDefault = options?.allowDefault !== false;
+  const trimmed = (codeRaw ?? "").trim() || (allowDefault ? "default_full_worktree" : "");
   const parsed = FullCheckoutReasonCodeSchema.safeParse(trimmed);
   if (!parsed.success) {
     throw new ServiceError(
@@ -1348,6 +1354,7 @@ export class WorkspaceManager {
     userAuthorizedWrite: boolean;
     fallbackReason: string | null;
     skipSubmodules?: boolean;
+    setupPolicy?: WorkspaceSetupPolicy;
     onProgress?: (event: WorkspaceProgressEvent) => void;
   }): Promise<WorkspaceLeaseRecord> {
     const startMs = Date.now();
@@ -1365,21 +1372,10 @@ export class WorkspaceManager {
       );
     }
 
-    const isSparse = params.mode !== "full_worktree";
-    // Tiny plain Git repos gain zero checkout savings from sparse-index cone mode and break
-    // when workers create files in new subdirectories; keep sparse-checkout on explicit
-    // `sparse_worktree` and on Unity/LFS/large/submodule adaptive repos.
+    // Standard full Git worktree is the default for writable tasks; sparse checkout
+    // runs ONLY when explicitly requested via sparse_worktree / adaptive_worktree.
     const shouldApplyGitSparseCheckout =
-      isSparse &&
-      !(
-        params.mode === "adaptive_worktree" &&
-        !params.useNoCone &&
-        !params.profile.isUnityProject &&
-        !params.profile.usesGitLfs &&
-        !params.profile.isLargeRepo &&
-        params.profile.submodules.length === 0 &&
-        params.profile.totalFiles <= 500
-      );
+      params.mode === "sparse_worktree" || params.mode === "adaptive_worktree";
     let sparsePatterns: string[] = [];
     let rawDirs: string[] = [];
     if (shouldApplyGitSparseCheckout) {
@@ -1450,7 +1446,10 @@ export class WorkspaceManager {
       // Short millisecond gitAdminLock around metadata mutation + worktree add --no-checkout
       await this.worktrees.runInAdminLock(params.rootReal, async () => {
         await this.worktrees.ensureGitExclude(params.rootReal);
-        if (shouldApplyGitSparseCheckout) {
+        if (
+          shouldApplyGitSparseCheckout ||
+          (params.profile.usesGitLfs && params.lfsMode !== "full")
+        ) {
           await this.ensureWorktreeConfigIsolation(params.rootReal);
         }
         await runGitExec(params.rootReal, ["worktree", "prune"], {
@@ -1572,6 +1571,26 @@ export class WorkspaceManager {
         );
 
         await this.hydrateNodeModulesSafe(params.rootReal, wtReal);
+        await runProjectWorktreeSetupHooks({
+          projectRoot: params.rootReal,
+          worktreePath: wtReal,
+          branchName,
+          baseCommitSha: params.baseCommitSha,
+          targetBranch: params.targetBranch,
+          runtimeTmpDir: params.runtimeEnv.tmpDir,
+          setupPolicy: params.setupPolicy,
+          policyDefault: params.policy.setupPolicy,
+          timeoutSec: params.policy.setupTimeoutSec,
+        });
+        logRuntimeEvent("info", "workspace.manager", "worktree_prepared", {
+          projectId: params.projectId,
+          ticketId: params.ticketId,
+          durationMs: Math.max(0, Date.now() - startMs),
+          mode: params.mode,
+          branchName,
+          sparseCheckout: shouldApplyGitSparseCheckout,
+          message: `Worktree prepared (${params.mode})`,
+        });
       } catch (err) {
         await this.worktrees
           .removeWorktree({
@@ -1778,6 +1797,7 @@ export class WorkspaceManager {
         userAuthorizedWrite: params.userAuthorizedWrite ?? true,
         fallbackReason: null,
         skipSubmodules: params.skipSubmodules,
+        setupPolicy: params.setupPolicy,
         onProgress: params.onProgress,
       });
     }
@@ -1805,6 +1825,7 @@ export class WorkspaceManager {
       userAuthorizedWrite: params.userAuthorizedWrite ?? true,
       fallbackReason: null,
       skipSubmodules: params.skipSubmodules,
+      setupPolicy: params.setupPolicy,
       onProgress: params.onProgress,
     });
   }
@@ -2016,7 +2037,9 @@ export class WorkspaceManager {
           "FULL_CHECKOUT_DISABLED_BY_POLICY",
         );
       }
-      formattedFullReason = formatFullCheckoutReason(params.fullCheckoutReason);
+      formattedFullReason = formatFullCheckoutReason(params.fullCheckoutReason, null, {
+        allowDefault: false,
+      });
     }
 
     const eventId = `wsu-${crypto.randomUUID().slice(0, 12)}`;

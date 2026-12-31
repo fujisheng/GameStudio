@@ -80,6 +80,7 @@ export function TaskPublishedDocsSection({
   const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [searchText, setSearchText] = useState("");
   const [localBusy, setLocalBusy] = useState(false);
+  const [failedThumbIds, setFailedThumbIds] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
     if (!linkPickerOpen || !projectId || typeof api.getProjectKnowledge !== "function") {
@@ -119,7 +120,7 @@ export function TaskPublishedDocsSection({
       .slice(0, 12);
   }, [candidates, linkedPathSet, searchText]);
 
-  if (publishedDocs.length === 0 && artThumbnails.length === 0 && !linkPickerOpen) {
+  if (publishedDocs.length === 0 && !linkPickerOpen) {
     return null;
   }
 
@@ -161,23 +162,37 @@ export function TaskPublishedDocsSection({
       data-testid="work-detail-art-strip"
       className="flex flex-wrap items-center gap-2 pl-8 pt-1 pb-2"
     >
-      {artThumbnails.map((img) => (
-        <button
-          key={img.id}
-          type="button"
-          title={img.title}
-          data-testid={`work-detail-artifact-${img.id}`}
-          onClick={() => onOpenTarget(img.openTarget)}
-          className="gs-ring-hairline group relative h-[42px] w-[68px] shrink-0 overflow-hidden rounded-[6px] border-0 bg-[var(--app-shell,var(--gs-bg))] p-0 transition-opacity hover:opacity-90"
-        >
-          <img
-            src={img.thumbnailUrl!}
-            alt={img.title}
-            loading="lazy"
-            className="h-full w-full object-cover"
-          />
-        </button>
-      ))}
+      {artThumbnails.map((img) => {
+        const failed = failedThumbIds.has(img.id) || !img.thumbnailUrl;
+        return (
+          <button
+            key={img.id}
+            type="button"
+            title={img.title}
+            data-testid={`work-detail-artifact-${img.id}`}
+            onClick={() => onOpenTarget(img.openTarget)}
+            className="gs-ring-hairline group relative inline-flex h-[42px] w-[68px] shrink-0 items-center justify-center overflow-hidden rounded-[6px] border-0 bg-[var(--app-shell,var(--gs-bg))] p-0 transition-opacity hover:opacity-90"
+          >
+            {failed ? (
+              <StudioIcon name="image" size="sm" tone="muted" aria-hidden />
+            ) : (
+              <img
+                src={img.thumbnailUrl!}
+                alt={img.title}
+                loading="lazy"
+                className="h-full w-full object-cover"
+                onError={() =>
+                  setFailedThumbIds((prev) => {
+                    const next = new Set(prev);
+                    next.add(img.id);
+                    return next;
+                  })
+                }
+              />
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 
@@ -308,7 +323,6 @@ export function TaskPublishedDocsSection({
             {artThumbnails.length > 0 && idx === firstArtDocIdx ? renderArtStrip() : null}
           </div>
         ))}
-        {artThumbnails.length > 0 && firstArtDocIdx < 0 ? renderArtStrip() : null}
       </div>
     </section>
   );

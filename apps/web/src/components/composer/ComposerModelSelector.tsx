@@ -674,7 +674,7 @@ export function ComposerModelSelector({
           }
         }}
         className={`gs-composer-picker-btn inline-flex h-7 min-w-0 items-center gap-1 rounded-[7px] border-0 px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))] ${
-          compact ? "max-w-[140px]" : "max-w-[180px]"
+          compact ? "max-w-[140px]" : "max-w-[180px] sm:max-w-[260px] lg:max-w-[360px]"
         }`}
       >
         {isBusy ? (

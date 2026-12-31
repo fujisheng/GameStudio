@@ -7,6 +7,9 @@ import { WorkerSessionBreadcrumb } from "./WorkerSessionBreadcrumb";
 import {
   api,
   ApiError,
+  formatFriendlyApiError,
+  isUnauthorizedApiError,
+  trySilentLocalDesktopReauth,
   type DiscoveredProviderInfo,
   type WorkerJob,
   type WorkerSessionSummary,
@@ -248,10 +251,8 @@ export function ProjectWorkerLiveSessionView({
       } catch (err) {
         setError(
           err instanceof ApiError && err.status === 401
-            ? "登录状态已过期，正在返回登录页…"
-            : err instanceof Error
-              ? err.message
-              : "切换 Worker 模型失败",
+            ? "本机连接凭证已失效，点击重新连接即可恢复"
+            : formatFriendlyApiError(err, "切换 Worker 模型失败"),
         );
         throw err;
       } finally {
@@ -556,6 +557,7 @@ export function ProjectWorkerLiveSessionView({
           taskTitle={taskTitle}
           roleLabel={roleLabel}
           status={effectiveStatus}
+          elapsedLabel={elapsedLabel}
           returnView={workerSessionReturnView ?? null}
           siblingJobs={activeSiblingJobs}
           workers={effectiveWorkers}
@@ -639,19 +641,36 @@ export function ProjectWorkerLiveSessionView({
       </header>
 
       {error && (
-        <div className="shrink-0 px-3 sm:px-6 pt-2">
+        <div className="shrink-0 px-3 sm:px-6 pt-2 pb-1">
           <div
             role="alert"
             className="mx-auto flex w-full max-w-[760px] items-center justify-between gap-2 rounded-xl gs-callout gs-callout-danger px-3.5 py-2 text-xs"
           >
-            <span>{error}</span>
-            <button
-              type="button"
-              onClick={() => setError(null)}
-              className="rounded p-0.5 hover:opacity-75"
-            >
-              <StudioIcon name="close" size="xs" />
-            </button>
+            <span className="min-w-0 truncate">{formatFriendlyApiError(error)}</span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isUnauthorizedApiError(error) ? (
+                <button
+                  type="button"
+                  data-testid="chat-reconnect-auth-btn"
+                  onClick={() => {
+                    void trySilentLocalDesktopReauth().finally(() => {
+                      setError(null);
+                      void loadLogs();
+                    });
+                  }}
+                  className="gs-btn-ghost shrink-0 rounded-[6px] px-2 py-0.5 text-[11px] font-medium"
+                >
+                  重新连接
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                className="rounded p-0.5 hover:opacity-75"
+              >
+                <StudioIcon name="close" size="xs" />
+              </button>
+            </div>
           </div>
         </div>
       )}

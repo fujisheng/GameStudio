@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { ProjectEngineType } from "@gamestudio/protocol";
+import { buildSanitizedSubprocessEnv } from "../scheduling/acp-client.js";
 
 function runSubprocessAsync(
   command: string,
@@ -15,6 +16,7 @@ function runSubprocessAsync(
       {
         cwd: options.cwd,
         timeout: options.timeout,
+        env: buildSanitizedSubprocessEnv(process.env),
         encoding: "utf8",
         maxBuffer: options.maxBuffer ?? 10 * 1024 * 1024,
         windowsHide: true,

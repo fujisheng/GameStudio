@@ -516,6 +516,14 @@ export const ServerToWebEventSchema = z.discriminatedUnion("type", [
     ts: z.number().int(),
   }),
   z.object({
+    type: z.literal("org.message.updated"),
+    projectId: z.string().min(1),
+    threadId: z.string().min(1),
+    messageId: z.string().min(1),
+    msgType: z.string().min(1),
+    ts: z.number().int(),
+  }),
+  z.object({
     type: z.literal("org.inbox.updated"),
     userId: z.string().min(1),
     unreadDecisions: z.number().int().nonnegative(),

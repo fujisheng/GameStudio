@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type Database from "better-sqlite3";
+import { getDefaultLocalDiagnosticLogger } from "../diagnostics/index.js";
 import {
   AddWorkItemDependencyInputSchema,
   AskHumanWorkItemInputSchema,
@@ -304,6 +305,32 @@ export interface WorkItemServiceOptions {
  * - Server-enforced status transitions & DFS dependency cycle rejection
  * - Full audit trail, checklists, links, watchers, Needs You inbox convergence
  */
+/**
+ * Strips leaked internal message IDs (such as `omsg-...` or raw routing context
+ * tags) from Work Item markdown descriptions while keeping real content intact.
+ */
+export function sanitizeWorkItemDescriptionMd(raw: string): string {
+  if (!raw) return "";
+  const cleaned = raw
+    .replace(
+      /^[ \t]*(?:[-*][ \t]*)?(?:来源消息|触发消息|origin_message_id|source_message_id)[：:=\s]*`?omsg-[a-z0-9-]+`?[ \t]*$/gim,
+      "",
+    )
+    .replace(
+      /^[ \t]*type=\w+\s+hop=\d+\s+thread=\S+\s+msg=omsg-[a-z0-9-]+[ \t]*$/gim,
+      "",
+    )
+    .replace(/[（(]\s*(?:(?:来源消息|触发消息|参见|见)[:：]?\s*)?(?:msg=)?`?omsg-[a-z0-9-]+`?\s*[)）]/gi, "")
+    .replace(/\[\s*(?:msg=)?`?omsg-[a-z0-9-]+`?\s*\]/gi, "")
+    .replace(/(?:来源消息|触发消息)[:：]\s*`?omsg-[a-z0-9-]+`?/gi, "")
+    .replace(/\bmsg=omsg-[a-z0-9-]+\b/gi, "")
+    .replace(/`?\bomsg-[a-z0-9-]+\b`?/gi, "")
+    .replace(/^[ \t]*(?:参见|来源|见)[:：]?[ \t]*$/gim, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return cleaned;
+}
+
 export class WorkItemService {
   constructor(
     private readonly db: Database.Database,
@@ -1267,6 +1294,12 @@ export class WorkItemService {
     const member = this.memberIdentityService.getMemberById(memberId);
     if (member?.userId) {
       this.options.onInboxUpdated?.(member.userId);
+      getDefaultLocalDiagnosticLogger().logDebug({
+        domain: "work_item",
+        event: "work_item.inbox_notified",
+        memberId,
+        payload: { userId: member.userId },
+      });
     }
   }
 
@@ -1367,7 +1400,12 @@ export class WorkItemService {
 
   private maybeTriggerWorkItemSettled(item: WorkItem, actor: WorkItemActor = {}): void {
     if (!this.options.onWorkItemSettled || !item.missionId) return;
-    if (item.status !== "done" && item.status !== "canceled" && item.status !== "blocked") {
+    if (
+      item.status !== "done" &&
+      item.status !== "canceled" &&
+      item.status !== "blocked" &&
+      item.lifecycleStage !== "reviewing"
+    ) {
       return;
     }
     try {
@@ -1688,6 +1726,7 @@ export class WorkItemService {
       return null;
     };
     const linkedDocsByKey = new Map<string, WorkItemLinkedArtifactDoc>();
+    const reportProcessArtifactKeys = new Set<string>();
     const addLinkedDoc = (doc: WorkItemLinkedArtifactDoc) => {
       const normalized = doc.path.trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
       if (!normalized || linkedDocsByKey.has(normalized)) return;
@@ -1759,9 +1798,15 @@ export class WorkItemService {
         : undefined;
       const typedObj = parseJson<{
         qa?: { verdict?: string | null };
+        uiUx?: { visualShowcasePaths?: unknown[] };
         artAudio?: { assetSpecs?: Array<{ name?: string; assetType?: string; path?: string; specs?: string }> };
       }>(rr.typed_data_json ?? "{}", {});
       const qaVerdict = typeof typedObj?.qa?.verdict === "string" ? typedObj.qa.verdict : null;
+      const visualShowcasePaths = Array.isArray(typedObj?.uiUx?.visualShowcasePaths)
+        ? typedObj.uiUx.visualShowcasePaths.filter(
+            (p): p is string => typeof p === "string" && p.trim().length > 0,
+          )
+        : undefined;
       const gateObj = parseJson<{ status?: string | null }>(rr.job_gate_report_json ?? "{}", {});
       const gateStatus = typeof gateObj?.status === "string" ? gateObj.status : null;
       const artAssetSpecs = Array.isArray(typedObj?.artAudio?.assetSpecs)
@@ -1785,6 +1830,8 @@ export class WorkItemService {
         });
       }
       for (const pa of processArtifacts ?? []) {
+        const normPa = pa.path.trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+        if (normPa) reportProcessArtifactKeys.add(normPa);
         addLinkedDoc(pa);
       }
 
@@ -1802,6 +1849,7 @@ export class WorkItemService {
           ...(changedFiles ? { changedFiles } : {}),
           ...(wikiDocsUpdated ? { wikiDocsUpdated } : {}),
           ...(processArtifacts ? { processArtifacts } : {}),
+          ...(visualShowcasePaths && visualShowcasePaths.length > 0 ? { visualShowcasePaths } : {}),
           ...(artAssetSpecs && artAssetSpecs.length > 0 ? { artAssetSpecs } : {}),
           branchName: rr.branch_name ?? null,
           mergeCommitSha: rr.merge_commit_sha ?? null,
@@ -2017,6 +2065,8 @@ export class WorkItemService {
     }
 
     for (const ld of linkedDocs) {
+      const ldNormKey = ld.path.trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+      if (reportProcessArtifactKeys.has(ldNormKey)) continue;
       if (!isFormalPublishedDocPath(ld.path)) continue;
       const cleanPath = ld.path.trim().replace(/\\/g, "/").replace(/^\.\//, "");
       const category = classifyPublishedDocCategory(cleanPath, ld.category);
@@ -2268,7 +2318,7 @@ export class WorkItemService {
           originMessageId,
           extraMeta?.legacyTaskId ?? null,
           data.title,
-          data.descriptionMd,
+          sanitizeWorkItemDescriptionMd(data.descriptionMd),
           data.doneMeans,
           data.itemType,
           initialStatus,
@@ -2334,6 +2384,21 @@ export class WorkItemService {
     })();
 
     const created = this.emitUpdated(projectId, id);
+    getDefaultLocalDiagnosticLogger().logInfo({
+      domain: "work_item",
+      event: "work_item.created",
+      projectId,
+      workItemId: id,
+      memberId: actor.memberId ?? undefined,
+      payload: {
+        title: created.title,
+        status: created.status,
+        lifecycleStage: created.lifecycleStage,
+        itemType: created.itemType,
+        priority: created.priority,
+        source: "create_work_item",
+      },
+    });
     if (created.assigneeMemberId) {
       this.notifyMemberInbox(created.assigneeMemberId);
       this.maybeTriggerAssigneeWake(created, actor, rawNotify);
@@ -2389,7 +2454,9 @@ export class WorkItemService {
         )
         .run(
           data.title ?? existing.title,
-          data.descriptionMd ?? existing.description_md,
+          data.descriptionMd !== undefined
+            ? sanitizeWorkItemDescriptionMd(data.descriptionMd)
+            : existing.description_md,
           data.doneMeans ?? existing.done_means,
           data.itemType ?? existing.item_type,
           data.priority ?? existing.priority,
@@ -2441,6 +2508,22 @@ export class WorkItemService {
         this.recordEvent(itemId, "progress", actor, "", {
           from: existing.progress_pct,
           to: data.progressPct,
+        });
+        getDefaultLocalDiagnosticLogger().logDebug({
+          domain: "work_item",
+          event: "work_item.status_changed",
+          projectId,
+          workItemId: itemId,
+          memberId: actor.memberId ?? undefined,
+          payload: {
+            from: existing.status,
+            to: existing.status,
+            fromProgress: existing.progress_pct,
+            toProgress: data.progressPct,
+            actorMemberId: actor.memberId ?? null,
+            actorUserId: actor.userId ?? null,
+            triggerSource: "update_progress",
+          },
         });
       }
       return notifyTarget;
@@ -2736,6 +2819,24 @@ export class WorkItemService {
         ...(nextLifecycleStage === "reviewing" ? { action: "submit_for_review" } : {}),
         force: data.force === true,
       });
+      getDefaultLocalDiagnosticLogger().logInfo({
+        domain: "work_item",
+        event: "work_item.status_changed",
+        projectId,
+        workItemId: itemId,
+        memberId: actor.memberId ?? undefined,
+        payload: {
+          from: existing.status,
+          to: data.toStatus,
+          fromStage: existing.lifecycle_stage ?? null,
+          toStage: nextLifecycleStage,
+          fromProgress: existing.progress_pct,
+          toProgress: progressPct,
+          actorMemberId: actor.memberId ?? null,
+          actorUserId: actor.userId ?? null,
+          triggerSource: "transition",
+        },
+      });
     })();
     const updated = this.emitUpdated(projectId, itemId);
     if (data.toStatus === "done" || data.toStatus === "canceled") {
@@ -2841,8 +2942,25 @@ export class WorkItemService {
         lifecycleStage: "reviewing",
         reportTaskId: data.reportTaskId ?? null,
       });
+      getDefaultLocalDiagnosticLogger().logInfo({
+        domain: "work_item",
+        event: "work_item.status_changed",
+        projectId,
+        workItemId: itemId,
+        memberId: actor.memberId ?? undefined,
+        payload: {
+          from: existing.status,
+          to: "in_progress",
+          fromStage: existing.lifecycle_stage ?? null,
+          toStage: "reviewing",
+          actorMemberId: actor.memberId ?? null,
+          actorUserId: actor.userId ?? null,
+          triggerSource: "submit_for_review",
+        },
+      });
     })();
     const updated = this.emitUpdated(projectId, itemId);
+    this.maybeTriggerWorkItemSettled(updated, actor);
     if (data.notifyRequester !== false) {
       this.notifyMemberInbox(updated.requesterMemberId);
       if (updated.reviewerMemberId && updated.reviewerMemberId !== updated.requesterMemberId) {
@@ -2941,6 +3059,24 @@ export class WorkItemService {
         reviewPolicy,
         force: data.force === true,
       });
+      getDefaultLocalDiagnosticLogger().logInfo({
+        domain: "work_item",
+        event: "work_item.status_changed",
+        projectId,
+        workItemId: itemId,
+        memberId: actor.memberId ?? undefined,
+        payload: {
+          from: existing.status,
+          to: "done",
+          fromStage: existing.lifecycle_stage ?? null,
+          toStage: "completed",
+          fromProgress: existing.progress_pct,
+          toProgress: 100,
+          actorMemberId: actor.memberId ?? null,
+          actorUserId: actor.userId ?? null,
+          triggerSource: "complete",
+        },
+      });
     })();
     const updated = this.emitUpdated(projectId, itemId);
     this.options.onWorkItemClosed?.(updated);
@@ -3035,6 +3171,21 @@ export class WorkItemService {
         needsYouMemberId: nextTargetMemberId,
         options: data.options,
         ...(meta?.guardrailFallback ? { guardrailFallback: true } : {}),
+      });
+      getDefaultLocalDiagnosticLogger().logInfo({
+        domain: "work_item",
+        event: "work_item.status_changed",
+        projectId,
+        workItemId: itemId,
+        memberId: actor.memberId ?? undefined,
+        payload: {
+          from: existing.status,
+          to: "needs_you",
+          actorMemberId: actor.memberId ?? null,
+          actorUserId: actor.userId ?? null,
+          needsYouMemberId: nextTargetMemberId,
+          triggerSource: "ask_human",
+        },
       });
       return nextTargetMemberId;
     })();
@@ -3495,6 +3646,19 @@ export class WorkItemService {
       );
 
     this.emitUpdated(projectId, itemId);
+    getDefaultLocalDiagnosticLogger().logInfo({
+      domain: "work_item",
+      event: "work_item.decision_recorded",
+      projectId,
+      workItemId: itemId,
+      memberId: actor.memberId ?? undefined,
+      payload: {
+        decisionId: id,
+        title: data.title,
+        status: data.status,
+        action: "created",
+      },
+    });
     return TaskDecisionRecordSchema.parse({
       id,
       workItemId: itemId,
@@ -3605,6 +3769,19 @@ export class WorkItemService {
       );
 
     this.emitUpdated(projectId, itemId);
+    getDefaultLocalDiagnosticLogger().logInfo({
+      domain: "work_item",
+      event: "work_item.decision_recorded",
+      projectId,
+      workItemId: itemId,
+      memberId: actor.memberId ?? undefined,
+      payload: {
+        decisionId: existing.id,
+        title: nextTitle,
+        status: nextStatus,
+        action: "updated",
+      },
+    });
     const parsedOptions = nextOptionsJson
       ? parseJson<TaskDecisionOption[]>(nextOptionsJson, [])
       : undefined;
@@ -3760,6 +3937,14 @@ export class WorkItemService {
       });
     })();
     this.emitUpdated(projectId, itemId);
+    getDefaultLocalDiagnosticLogger().logDebug({
+      domain: "work_item",
+      event: "work_item.doc_linked",
+      projectId,
+      workItemId: itemId,
+      memberId: actor.memberId ?? undefined,
+      payload: { docPath: cleanPath, category, role, source: "explicit" },
+    });
     return TaskPublishedDocLinkSchema.parse({
       docPath: cleanPath,
       title,
@@ -4228,7 +4413,7 @@ export class WorkItemService {
           resolvedOriginThreadId,
           input.originMessageId ?? null,
           input.title.trim() || input.ticketId,
-          input.mandate ?? "",
+          sanitizeWorkItemDescriptionMd(input.mandate ?? ""),
           itemType,
           reviewPolicy,
           resolvedOwner,
@@ -4265,6 +4450,20 @@ export class WorkItemService {
         ownerMemberId: resolvedOwner,
         requesterMemberId: resolvedRequester,
         originThreadId: resolvedOriginThreadId,
+      });
+      getDefaultLocalDiagnosticLogger().logInfo({
+        domain: "work_item",
+        event: "work_item.created",
+        projectId: input.projectId,
+        workItemId: id,
+        ticketId: input.ticketId,
+        memberId: resolvedInitiator ?? undefined,
+        payload: {
+          title: input.title,
+          status: "in_progress",
+          lifecycleStage: "executing",
+          source: input.source ?? "bot_dispatch",
+        },
       });
       return id;
     })();
@@ -4499,6 +4698,20 @@ export class WorkItemService {
         status: initialStatus,
         lifecycleStage: initialStage,
         reviewPolicy,
+      });
+      getDefaultLocalDiagnosticLogger().logInfo({
+        domain: "work_item",
+        event: "work_item.created",
+        projectId,
+        workItemId: id,
+        ticketId: jobId,
+        memberId: actor.memberId ?? undefined,
+        payload: {
+          title,
+          status: initialStatus,
+          lifecycleStage: initialStage,
+          source: "convert_session",
+        },
       });
       this.recordEvent(id, "link", actor, jobId, {
         kind: "ticket",

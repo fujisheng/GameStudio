@@ -484,22 +484,43 @@ export function reconcileChatAndTaskRuntimeState(
         `SELECT status FROM scheduling_tickets
          WHERE mission_id = ? AND archived_at IS NULL`,
       );
+      const hasWorkItemsTable = tableExists(db, "work_items");
+      const selectMissionWorkItems = hasWorkItemsTable
+        ? db.prepare(
+            `SELECT status, lifecycle_stage FROM work_items
+             WHERE mission_id = ? AND archived_at IS NULL`,
+          )
+        : null;
       const updateMissionStmt = db.prepare(
         `UPDATE supervisor_missions
-         SET status = ?, updated_at = ?
+         SET status = ?,
+             completed_at = CASE WHEN ? = 'completed' THEN COALESCE(completed_at, ?) ELSE completed_at END,
+             updated_at = ?
          WHERE id = ? AND status = ?`,
       );
       db.transaction(() => {
         for (const m of candidateMissions) {
           const tickets = selectMissionTickets.all(m.id) as Array<{ status: string }>;
-          if (tickets.length === 0) continue;
+          const workItems = selectMissionWorkItems
+            ? (
+                selectMissionWorkItems.all(m.id) as Array<{
+                  status: string;
+                  lifecycle_stage?: string | null;
+                }>
+              ).map((w) => ({
+                status: w.status,
+                lifecycleStage: w.lifecycle_stage ?? null,
+              }))
+            : [];
+          if (tickets.length === 0 && workItems.length === 0) continue;
           const nextStatus = projectMissionOperationalStatus({
             currentStatus: m.status,
             tickets,
+            workItems,
             hasRunningBotTurn: false,
           });
           if (nextStatus !== m.status) {
-            const info = updateMissionStmt.run(nextStatus, now, m.id, m.status);
+            const info = updateMissionStmt.run(nextStatus, nextStatus, now, now, m.id, m.status);
             if (info.changes > 0) {
               result.repairedMissionIds.push(m.id);
             }

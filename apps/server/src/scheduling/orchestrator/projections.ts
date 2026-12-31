@@ -393,13 +393,19 @@ function mirrorProgressCapsuleToOrgThread(
         onDuplicate: "update",
       },
       {
-        onCardPersisted: (ev) =>
-          host.deps.onBroadcastOrgMessageCreated?.(ev.projectId, {
+        onCardPersisted: (ev) => {
+          const payload = {
             threadId: ev.threadId,
             messageId: ev.messageId,
             msgType: ev.msgType,
             ts: ev.ts,
-          }),
+          };
+          if (ev.updated && !ev.created) {
+            host.deps.onBroadcastOrgMessageUpdated?.(ev.projectId, payload);
+          } else {
+            host.deps.onBroadcastOrgMessageCreated?.(ev.projectId, payload);
+          }
+        },
       },
     );
   } catch {
@@ -808,9 +814,53 @@ export function syncProjectThreadState(
     .run(status, digest, digest, Date.now(), projectId);
 }
 
+function resolveProjectGamePreviewCapability(
+  project: { engineType?: string; settings?: Record<string, unknown> } | null | undefined,
+  projectRoot: string | null,
+  payloadExtra?: Record<string, unknown>,
+): { isGamePreviewProject: boolean; canPreview: boolean } {
+  const settings = project?.settings ?? {};
+  let isGamePreviewProject: boolean;
+  if (settings.gamePreviewEnabled === true) {
+    isGamePreviewProject = true;
+  } else if (settings.gamePreviewEnabled === false) {
+    isGamePreviewProject = false;
+  } else {
+    const engine = String(project?.engineType ?? "").trim().toLowerCase();
+    if (engine === "unity" || engine === "godot" || engine === "unreal") {
+      isGamePreviewProject = true;
+    } else if (engine === "web") {
+      const hasPreviewEntry =
+        typeof settings.previewEntry === "string" && settings.previewEntry.trim().length > 0;
+      const hasGenre = typeof settings.genre === "string" && settings.genre.trim().length > 0;
+      if (hasPreviewEntry || hasGenre) {
+        isGamePreviewProject = true;
+      } else if (projectRoot && fs.existsSync(projectRoot)) {
+        const hasRootIndex =
+          fs.existsSync(path.join(projectRoot, "index.html")) ||
+          fs.existsSync(path.join(projectRoot, "game.html")) ||
+          fs.existsSync(path.join(projectRoot, "dist", "index.html"));
+        const isMonorepoWithoutRootIndex =
+          !hasRootIndex &&
+          fs.existsSync(path.join(projectRoot, "apps", "server")) &&
+          fs.existsSync(path.join(projectRoot, "apps", "web"));
+        isGamePreviewProject = isMonorepoWithoutRootIndex ? false : hasRootIndex;
+      } else {
+        isGamePreviewProject = false;
+      }
+    } else {
+      isGamePreviewProject =
+        typeof settings.previewEntry === "string" && settings.previewEntry.trim().length > 0;
+    }
+  }
+  const hasExplicitPreviewUrl =
+    typeof payloadExtra?.previewUrl === "string" && payloadExtra.previewUrl.trim().length > 0;
+  const canPreview = Boolean(isGamePreviewProject || hasExplicitPreviewUrl);
+  return { isGamePreviewProject, canPreview };
+}
+
 export function recordTicketCompletionAndMaybeSynthesizeOutcome(
   host: OrchestratorHost,
-  
   projectId: string,
   ticket: SchedulingTicket,
   opts: {
@@ -821,6 +871,19 @@ export function recordTicketCompletionAndMaybeSynthesizeOutcome(
   },
 ): void {
   const capId = host.getTicketCapsuleId(ticket.id);
+  const project = host.deps.projectService.getProjectById(projectId);
+  const projectRoot = resolveProjectRoot(host, projectId);
+  const previewCap = resolveProjectGamePreviewCapability(
+    project,
+    projectRoot,
+    opts.payloadExtra,
+  );
+  const outcomePayloadExtra: Record<string, unknown> = {
+    ...(opts.payloadExtra ?? {}),
+    isGamePreviewProject: previewCap.isGamePreviewProject,
+    canPreview: previewCap.canPreview,
+    hasPreview: previewCap.canPreview,
+  };
   recordExecutionEvent(host.deps.db, {
     projectId,
     capsuleMessageId: capId,
@@ -844,7 +907,7 @@ export function recordTicketCompletionAndMaybeSynthesizeOutcome(
     payload: {
       ticketId: ticket.id,
       ...(capId ? { capsuleMessageId: capId } : {}),
-      ...(opts.payloadExtra ?? {}),
+      ...outcomePayloadExtra,
     },
   });
   if (ticket.missionId || ticket.ownerMemberId) {
@@ -865,20 +928,26 @@ export function recordTicketCompletionAndMaybeSynthesizeOutcome(
             detailMd: opts.detailMd,
             cardStatus: ticket.status,
             ...(capId ? { capsuleMessageId: capId } : {}),
-            ...(opts.payloadExtra ?? {}),
+            ...outcomePayloadExtra,
           },
           idempotencyKey: `card:outcome_card:${ticket.id}`,
           sourceDispatchMessageId: outcomeMsgId,
           onDuplicate: "update",
         },
         {
-          onCardPersisted: (ev) =>
-            host.deps.onBroadcastOrgMessageCreated?.(ev.projectId, {
+          onCardPersisted: (ev) => {
+            const payload = {
               threadId: ev.threadId,
               messageId: ev.messageId,
               msgType: ev.msgType,
               ts: ev.ts,
-            }),
+            };
+            if (ev.updated && !ev.created) {
+              host.deps.onBroadcastOrgMessageUpdated?.(ev.projectId, payload);
+            } else {
+              host.deps.onBroadcastOrgMessageCreated?.(ev.projectId, payload);
+            }
+          },
         },
       );
     } catch {

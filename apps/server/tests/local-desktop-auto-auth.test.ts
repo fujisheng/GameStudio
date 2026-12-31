@@ -4,7 +4,11 @@ import http from "node:http";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildServer } from "../src/app.js";
-import { LOCAL_DESKTOP_AUTO_USER_AGENT } from "../src/auth/auth-service.js";
+import {
+  DEFAULT_LOCAL_DESKTOP_MAX_RETAINED,
+  LOCAL_DESKTOP_AUTO_USER_AGENT,
+  LOCAL_DESKTOP_PROBE_USER_AGENT,
+} from "../src/auth/auth-service.js";
 import { loadServerConfig } from "../src/config.js";
 import {
   RelayTunnelClient,
@@ -469,7 +473,7 @@ describe("Local desktop auto-auth secret handshake & relay hard block (TDD)", ()
     expect(lastLocalHeaders["x-gamestudio-via-relay"]).toBe("1");
   });
 
-  it("prunes only old local desktop auto-auth sessions while keeping mobile and null-UA sessions intact", async () => {
+  it("retains active desktop sessions up to cap, isolates probe_or_cli, prunes expired first, and keeps mobile/null-UA intact", async () => {
     const t = await startTestServer();
     const { secret } = readSecretPayload(
       path.join(t.dataDir, "run", `local-desktop-auth-${t.port}.json`),
@@ -496,22 +500,77 @@ describe("Local desktop auto-auth secret handshake & relay hard block (TDD)", ()
       .get() as { id: string };
     const nullUaSession = t.server.ctx.authService.createSessionForUser(adminRow.id);
 
-    // 5 consecutive local desktop bootstraps
+    // 5 consecutive interactive desktop bootstraps must ALL stay active
     const desktopTokens: string[] = [];
     for (let i = 0; i < 5; i += 1) {
       const res = await fetch(`${t.listenUrl}/api/auth/local-desktop-bootstrap`, {
         method: "POST",
-        headers: { "X-GameStudio-Local-Bootstrap-Secret": secret },
+        headers: {
+          "X-GameStudio-Local-Bootstrap-Secret": secret,
+          "X-GameStudio-Local-Client-Kind": "desktop_interactive",
+        },
       });
       expect(res.status).toBe(200);
       desktopTokens.push(((await res.json()) as { sessionToken: string }).sessionToken);
     }
+    for (const tok of desktopTokens) {
+      expect(t.server.ctx.authService.verifySessionToken(tok)?.id).toBe(adminRow.id);
+    }
+
+    // Flood probe_or_cli sessions — must NEVER evict active interactive desktop sessions
+    // Use HTTP for first 5 (stay well under endpoint rate limit), then authService directly to test cap=10
+    for (let i = 0; i < 5; i += 1) {
+      const res = await fetch(`${t.listenUrl}/api/auth/local-desktop-bootstrap`, {
+        method: "POST",
+        headers: {
+          "X-GameStudio-Local-Bootstrap-Secret": secret,
+          "X-GameStudio-Local-Client-Kind": "probe_or_cli",
+        },
+      });
+      expect(res.status).toBe(200);
+    }
+    for (let i = 0; i < 10; i += 1) {
+      t.server.ctx.authService.createLocalDesktopSession({ clientKind: "probe_or_cli" });
+    }
+    const probeCountRow = t.server.db
+      .prepare("SELECT COUNT(*) AS count FROM sessions WHERE user_id = ? AND user_agent = ?")
+      .get(adminRow.id, LOCAL_DESKTOP_PROBE_USER_AGENT) as { count: number };
+    expect(probeCountRow.count).toBeLessThanOrEqual(10);
+    for (const tok of desktopTokens) {
+      expect(t.server.ctx.authService.verifySessionToken(tok)?.id).toBe(adminRow.id);
+    }
+
+    // Insert an already-expired interactive session and issue 17 more active ones (total 20 active + 1 expired)
+    t.server.db
+      .prepare(
+        `INSERT INTO sessions (id, user_id, token_hash, expires_at, user_agent, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        "expired-desktop-sess",
+        adminRow.id,
+        crypto.createHash("sha256").update("expired-desktop-tok").digest("hex"),
+        Date.now() - 60_000,
+        LOCAL_DESKTOP_AUTO_USER_AGENT,
+        Date.now() - 120_000,
+      );
+    for (let i = 0; i < 17; i += 1) {
+      const issued = t.server.ctx.authService.createLocalDesktopSession({
+        clientKind: "desktop_interactive",
+      });
+      desktopTokens.push(issued.sessionToken);
+    }
+
+    const expiredStillPresent = t.server.db
+      .prepare("SELECT COUNT(*) AS count FROM sessions WHERE id = ?")
+      .get("expired-desktop-sess") as { count: number };
+    expect(expiredStillPresent.count).toBe(0);
 
     const autoCountRow = t.server.db
       .prepare("SELECT COUNT(*) AS count FROM sessions WHERE user_id = ? AND user_agent = ?")
       .get(adminRow.id, LOCAL_DESKTOP_AUTO_USER_AGENT) as { count: number };
-    expect(autoCountRow.count).toBeLessThanOrEqual(3);
-    expect(autoCountRow.count).toBe(3);
+    expect(DEFAULT_LOCAL_DESKTOP_MAX_RETAINED).toBe(20);
+    expect(autoCountRow.count).toBe(DEFAULT_LOCAL_DESKTOP_MAX_RETAINED);
 
     // Mobile & null-UA sessions remain valid
     expect(t.server.ctx.authService.verifySessionToken(mobileToken)?.id).toBe(adminRow.id);
@@ -519,7 +578,9 @@ describe("Local desktop auto-auth secret handshake & relay hard block (TDD)", ()
       adminRow.id,
     );
     // Newest desktop session remains valid
-    expect(t.server.ctx.authService.verifySessionToken(desktopTokens[4]!)?.id).toBe(adminRow.id);
+    expect(
+      t.server.ctx.authService.verifySessionToken(desktopTokens[desktopTokens.length - 1]!)?.id,
+    ).toBe(adminRow.id);
   });
 
   it("allows omitting currentPassword on /api/auth/change-password ONLY for local_desktop_auto + must_change_password=1 + default password hash", async () => {

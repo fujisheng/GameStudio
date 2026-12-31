@@ -352,17 +352,14 @@ describe("Phase 4-1 · Unified Supervisor Spine & Global Multi-Bot UI", () => {
     });
     expect(screen.getByTestId("unified-supervisor-chat-body")).toBeTruthy();
     expect(screen.queryByTestId("member-chat-view")).toBeNull();
-    expect(await screen.findByTestId("supervisor-mission-strip")).toBeTruthy();
-    expect(screen.getByTestId("member-chat-mission-tokens").textContent).toContain("协调");
-    expect(screen.getByTestId("member-chat-mission-tokens").textContent).toContain("执行");
-    expect(await screen.findByTestId("org-msg-progress-capsule-m-card-1")).toBeTruthy();
+    // Item 128 Track 2: mission strip & bottom brief card removed; active tasks fold into one dynamic card
+    expect(screen.queryByTestId("supervisor-mission-strip")).toBeNull();
+    expect(screen.queryByTestId("supervisor-brief-card")).toBeNull();
+    expect(await screen.findByTestId("supervisor-active-tasks-card")).toBeTruthy();
     expect(screen.getByTestId("org-msg-decision-card-m-card-2")).toBeTruthy();
     expect(screen.getByTestId("org-msg-explore-plan-m-card-3")).toBeTruthy();
     expect(screen.getByTestId("org-msg-diff-card-m-card-4")).toBeTruthy();
     expect(screen.getByTestId("org-msg-mission-summary-m-card-5")).toBeTruthy();
-    expect(screen.getByTestId("supervisor-brief-card").getAttribute("data-brief-placement")).toBe(
-      "inline-message",
-    );
 
     // Send message via unified composer directly to home thread
     const input = screen.getByTestId("dispatch-chat-input") as HTMLTextAreaElement;

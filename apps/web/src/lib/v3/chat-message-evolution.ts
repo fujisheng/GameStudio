@@ -83,8 +83,69 @@ export function resolveInterleavedReplyAnchor(
   };
 }
 
+const TERMINAL_CAPSULE_STATUSES = new Set([
+  "completed",
+  "done",
+  "merged",
+  "failed",
+  "error",
+  "canceled",
+  "cancelled",
+  "stopped",
+  "resolved",
+  "archived",
+]);
+
 function isProgressCapsuleMessage(msg: OrgMessage): boolean {
   return readOrgMessageCardKind(msg) === CARD_PROGRESS_KIND;
+}
+
+/**
+ * Returns true when a `progress_capsule` message still represents active/in-progress work
+ * (used to fold live progress cards into the single dynamic "当前执行任务" card).
+ */
+export function isActiveProgressCapsuleMessage(msg: OrgMessage): boolean {
+  if (!isProgressCapsuleMessage(msg)) return false;
+  const payload = (msg.payload ?? {}) as Record<string, unknown>;
+  const steps = extractRawSteps(payload);
+  if (steps.length > 0) {
+    return steps.some((step) => {
+      const s = (
+        readNonEmptyString(step, ["ticketStatus", "status", "cardStatus"]) ?? "in_progress"
+      ).toLowerCase();
+      return !TERMINAL_CAPSULE_STATUSES.has(s);
+    });
+  }
+  const status = (readNonEmptyString(payload, ["cardStatus", "status"]) ?? "in_progress").toLowerCase();
+  return !TERMINAL_CAPSULE_STATUSES.has(status);
+}
+
+function deduplicateOrgMessagesById(messages: ReadonlyArray<OrgMessage>): OrgMessage[] {
+  const byId = new Map<string, { msg: OrgMessage; index: number }>();
+  for (let i = 0; i < messages.length; i += 1) {
+    const msg = messages[i]!;
+    const existing = byId.get(msg.id);
+    if (!existing) {
+      byId.set(msg.id, { msg, index: i });
+      continue;
+    }
+    const existingVer = typeof existing.msg.version === "number" ? existing.msg.version : 0;
+    const nextVer = typeof msg.version === "number" ? msg.version : 0;
+    const existingTs =
+      typeof (existing.msg as unknown as { updatedAt?: unknown }).updatedAt === "number"
+        ? ((existing.msg as unknown as { updatedAt: number }).updatedAt)
+        : existing.msg.createdAt;
+    const nextTs =
+      typeof (msg as unknown as { updatedAt?: unknown }).updatedAt === "number"
+        ? ((msg as unknown as { updatedAt: number }).updatedAt)
+        : msg.createdAt;
+    if (nextVer > existingVer || (nextVer === existingVer && nextTs >= existingTs)) {
+      byId.set(msg.id, { msg, index: existing.index });
+    }
+  }
+  return [...byId.values()]
+    .sort((a, b) => a.index - b.index)
+    .map((entry) => entry.msg);
 }
 
 function isOutcomeOrSummaryMessage(msg: OrgMessage): boolean {
@@ -195,7 +256,7 @@ function isBotTextReplyCandidate(msg: OrgMessage): boolean {
 export function evolveOrgThreadMessages(
   messages: ReadonlyArray<OrgMessage>,
 ): OrgMessage[] {
-  const sorted = [...messages].sort((a, b) => a.createdAt - b.createdAt);
+  const sorted = deduplicateOrgMessagesById(messages).sort((a, b) => a.createdAt - b.createdAt);
   const absorbedIds = new Set<string>();
   const mergedOutcomes = new Map<string, OrgMessage>();
 

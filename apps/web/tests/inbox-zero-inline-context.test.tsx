@@ -328,6 +328,11 @@ describe("Inbox Zero & Inline Full Context (Track 3)", () => {
     expect(within(col2).queryByTestId("col2-inbox-group-working")).toBeNull();
     expect(within(col2).queryByText("推进中")).toBeNull();
 
+    // Desktop 3+1 auto-selects topmost item directly into Col 3 detail canvas
+    const autoDetail = await screen.findByTestId("inbox-detail-canvas");
+    expect(autoDetail).toHaveAttribute("data-selected-item-id", "report:rep-only-1");
+    // Return to list cleanly via back button to verify zero empty sections
+    fireEvent.click(screen.getByRole("button", { name: "返回收件箱列表" }));
     expect(await screen.findByTestId("inbox-section-updates")).toBeInTheDocument();
     expect(screen.queryByTestId("inbox-section-needs-me")).toBeNull();
     expect(screen.queryByTestId("inbox-section-alerts")).toBeNull();
@@ -491,11 +496,14 @@ describe("Inbox Zero & Inline Full Context (Track 3)", () => {
     });
     expect(markAllApiSpy).toHaveBeenCalledTimes(1);
 
-    // Switch to 已读历史 -> shows both local read items and server read delivery
+    // Switch to 已读历史 -> desktop auto-selects topmost read item; return to list to verify items & restore
     vi.useRealTimers();
     act(() => {
       setInboxCategoryFilter("read_history");
     });
+    const readDetail = await screen.findByTestId("inbox-detail-canvas");
+    expect(readDetail).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "返回收件箱列表" }));
     expect(await screen.findByTestId("inbox-section-read-history")).toBeInTheDocument();
     expect(screen.getByTestId("inbox-read-item-report:rep-1")).toBeInTheDocument();
     expect(await screen.findByTestId("inbox-read-item-org_message:msg-read-1")).toBeInTheDocument();

@@ -479,7 +479,7 @@ export async function resumeTicketRecovery(
   const augmentedProviders = host.augmentProvidersWithCapabilities(rawProviders);
   const targetWsMode =
     input.mode === "upgrade_workspace"
-      ? input.targetWorkspaceMode ?? "sparse_worktree"
+      ? input.targetWorkspaceMode ?? "full_worktree"
       : null;
 
   const preflight = await host.preflightChecker.run({

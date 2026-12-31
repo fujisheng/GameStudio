@@ -5,6 +5,8 @@ export type WsConnectionStatus = "connecting" | "connected" | "disconnected";
 
 const RECONNECT_BACKOFF_MS = [1000, 2000, 5000, 15000];
 
+export type StudioWsEvent = ServerToWebEvent;
+
 export type WsEventListener = (event: ServerToWebEvent) => void;
 export type WsStatusListener = (status: WsConnectionStatus) => void;
 export type WsRevokedListener = (reason: string) => void;

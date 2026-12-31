@@ -849,8 +849,9 @@ describe("[layout-3plus1-t1-inbox-chat]", () => {
       expect(kiroExpandBtn.className).toContain("pointer-events-none");
       expect(kiroExpandBtn.className).toContain("group-hover:opacity-100");
       expect(kiroExpandBtn.className).toContain("group-hover:pointer-events-auto");
-      expect(kiroExpandBtn.className).toContain("group-focus-within:opacity-100");
-      expect(kiroExpandBtn.className).toContain("group-focus-within:pointer-events-auto");
+      expect(kiroExpandBtn.className).not.toContain("group-focus-within");
+      expect(kiroExpandBtn.className).toContain("focus-visible:opacity-100");
+      expect(kiroExpandBtn.className).toContain("focus-visible:pointer-events-auto");
       expect(kiroExpandBtn).toHaveAttribute("aria-expanded", "true");
       expect(kiroExpandBtn.getAttribute("aria-label")).toContain("收起");
 
@@ -1615,22 +1616,32 @@ describe("[multica-v2-inbox-supervisor]", () => {
         />,
       );
 
-      // Zero legacy max-h-[46%] static wrapper
+      // Zero legacy max-h-[46%] static wrapper & Item 128 Track 2 removes inline SupervisorBriefCard
       expect(container.querySelector(".max-h-\\[46\\%\\]")).toBeNull();
+      expect(screen.queryByTestId("supervisor-brief-card")).toBeNull();
 
-      // Collapsed by default to 1-line toggle
-      const toggle = screen.getByTestId("supervisor-brief-toggle");
+      // Standalone SupervisorBriefCard keeps deterministic KPIs without fake USD
+      const briefStandalone = render(
+        <SupervisorBriefCard
+          projectId="p-star"
+          directorMember={DIRECTOR}
+          initialDigest={SAMPLE_DIGEST}
+          todaySpendUsd={null}
+          defaultCollapsed
+        />,
+      );
+      const toggle = within(briefStandalone.container).getByTestId("supervisor-brief-toggle");
       expect(toggle).toHaveAttribute("aria-expanded", "false");
-      expect(screen.queryByTestId("supervisor-digest-deliver-btn")).toBeNull();
+      expect(within(briefStandalone.container).queryByTestId("supervisor-digest-deliver-btn")).toBeNull();
 
       // Expand reveals deterministic KPIs without fake USD
       fireEvent.click(toggle);
       expect(toggle).toHaveAttribute("aria-expanded", "true");
-      const deliverBtn = screen.getByTestId("supervisor-digest-deliver-btn");
+      const deliverBtn = within(briefStandalone.container).getByTestId("supervisor-digest-deliver-btn");
       expect(deliverBtn).toBeInTheDocument();
       expect(deliverBtn).toHaveAttribute("data-variant", "ghost");
-      expect(screen.getByTestId("supervisor-brief-card").textContent).toContain("4 张");
-      expect(screen.getByTestId("supervisor-brief-card").textContent).not.toContain("$6.40");
+      expect(within(briefStandalone.container).getByTestId("supervisor-brief-card").textContent).toContain("4 张");
+      expect(within(briefStandalone.container).getByTestId("supervisor-brief-card").textContent).not.toContain("$6.40");
 
       // R5: header removes 简报详情 / 成员档案 buttons; avatar & brief card still open RightDock
       expect(screen.queryByTestId("supervisor-open-overview-dock")).toBeNull();
@@ -1644,8 +1655,8 @@ describe("[multica-v2-inbox-supervisor]", () => {
       );
 
       // Bi-directional sync with inbox snooze/restore (collapsed by default to <=12% header budget)
-      expect(screen.queryByTestId("supervisor-needs-you-queue")).toBeNull();
-      const decisionsToggle = screen.getByTestId("supervisor-needs-you-toggle");
+      expect(within(briefStandalone.container).queryByTestId("supervisor-needs-you-queue")).toBeNull();
+      const decisionsToggle = within(briefStandalone.container).getByTestId("supervisor-needs-you-toggle");
       expect(decisionsToggle.className).not.toContain("gs-v2-digest-decision-chip");
       expect(decisionsToggle).toHaveAttribute("aria-expanded", "false");
       fireEvent.click(decisionsToggle);

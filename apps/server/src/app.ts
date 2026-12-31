@@ -28,6 +28,11 @@ import { TaskTokenRevocationSet } from "./auth/tokens.js";
 import type { ServerConfig } from "./config.js";
 import { countPendingMigrations, openDatabase, runMigrations } from "./db/database.js";
 import {
+  configureDefaultLocalDiagnosticLogger,
+  type LocalDiagnosticLogger,
+  type LocalDiagnosticLoggerOptions,
+} from "./diagnostics/index.js";
+import {
   registerErrorHandler,
   resolveAllowedCorsOrigin,
   type AppContext,
@@ -568,6 +573,7 @@ export interface BuildServerOptions {
   onRequestServerRestart?: import("./http/middleware.js").ServerRestartHook;
   runSelfRebuild?: import("./http/middleware.js").SelfRebuildHook;
   serverRuntimeMode?: "repo_dev" | "bundled_desktop" | "standalone";
+  localDiagnosticLoggerOptions?: LocalDiagnosticLoggerOptions;
   pluginOptions?: Record<string, unknown>;
   /** 延迟启动调度编排与后台恢复，供 CLI 入口在 `app.listen()` 成功绑端口后再启动（避免 EADDRINUSE 写脏活库） */
   deferBackgroundStart?: boolean;
@@ -581,6 +587,7 @@ export interface BuiltServer {
   wsHub: WsHub;
   db: Database.Database;
   localDesktopAuth: LocalDesktopAuthManager;
+  localDiagnosticLogger: LocalDiagnosticLogger;
   transcriptCoalescer: TranscriptCoalescer;
   dispatcherService: DispatcherService;
   schedulingOrchestrator: SchedulingOrchestrator;
@@ -600,6 +607,17 @@ export async function buildServer(
   config: ServerConfig,
   options?: BuildServerOptions,
 ): Promise<BuiltServer> {
+  const serverModulePath = fileURLToPath(import.meta.url);
+  const serverDistDir = path.dirname(serverModulePath);
+  const monorepoRoot = path.resolve(serverDistDir, "../../..");
+  const serverRuntimeMode =
+    options?.serverRuntimeMode ??
+    detectServerRuntimeMode(serverDistDir, monorepoRoot);
+  const localDiagnosticLogger = configureDefaultLocalDiagnosticLogger({
+    dataDir: config.dataDir,
+    serverRuntimeMode,
+    ...(options?.localDiagnosticLoggerOptions ?? {}),
+  });
   const db = openDatabase(config.dataDir);
   let cleanupApp: FastifyInstance | null = null;
   let cleanupLocalDesktopAuth: LocalDesktopAuthManager | null = null;
@@ -958,6 +976,25 @@ export async function buildServer(
       });
     };
 
+    const broadcastOrgMessageUpdated = (
+      projectId: string,
+      payload: {
+        threadId: string;
+        messageId: string;
+        msgType: string;
+        ts: number;
+      },
+    ) => {
+      broadcastOrgThreadEvent(projectId, payload.threadId, {
+        type: "org.message.updated",
+        projectId,
+        threadId: payload.threadId,
+        messageId: payload.messageId,
+        msgType: payload.msgType,
+        ts: Math.floor(payload.ts),
+      });
+    };
+
     const enableStartupWarmup = shouldEnableStartupWarmup({
       explicit: options?.enableStartupWarmup,
       hasCustomDriver: Boolean(options?.runtimeDriver),
@@ -972,6 +1009,7 @@ export async function buildServer(
       onBroadcastDispatchUpdated: broadcastDispatchUpdate,
       onBroadcastStudioDispatchUpdated: broadcastStudioDispatchUpdate,
       onBroadcastOrgMessageCreated: broadcastOrgMessageCreated,
+      onBroadcastOrgMessageUpdated: broadcastOrgMessageUpdated,
       onBroadcastWorkerStream: broadcastWorkerStream,
       onBroadcastExecutionTelemetry: (ev) => {
         wsHubRef.current?.broadcastToWeb(ev.projectId, ev);
@@ -1357,6 +1395,26 @@ export async function buildServer(
         onUserMessageCreated: (userId, payload) => {
           wsHub.broadcastToUser(userId, {
             type: "org.message.created",
+            projectId: payload.projectId,
+            threadId: payload.threadId,
+            messageId: payload.messageId,
+            msgType: payload.msgType,
+            ts: payload.ts,
+          });
+        },
+        onProjectMessageUpdated: (projectId, payload) => {
+          wsHub.broadcastToWeb(isGlobalOrgScopeId(projectId) ? null : projectId, {
+            type: "org.message.updated",
+            projectId,
+            threadId: payload.threadId,
+            messageId: payload.messageId,
+            msgType: payload.msgType,
+            ts: payload.ts,
+          });
+        },
+        onUserMessageUpdated: (userId, payload) => {
+          wsHub.broadcastToUser(userId, {
+            type: "org.message.updated",
             projectId: payload.projectId,
             threadId: payload.threadId,
             messageId: payload.messageId,
@@ -1840,7 +1898,27 @@ export async function buildServer(
             ts: Date.now(),
           });
         },
-        resolveBotModelTarget: (input) => schedulingOrchestrator.resolveBotTurnModelTarget(input),
+        resolveBotModelTarget: async (input) => {
+          const res = await schedulingOrchestrator.resolveBotTurnModelTarget(input);
+          localDiagnosticLogger.log(res.ok ? "debug" : "warn", {
+            domain: "routing",
+            event: "routing.selected",
+            message: res.ok
+              ? `Bot turn model selected: ${res.providerId}/${res.modelId}`
+              : `Bot turn model held: ${res.heldReason}`,
+            payload: {
+              activity: "bot_turn",
+              resolved: res.ok,
+              modelTier: input.modelTier,
+              preferredProviderId: input.preferredProviderId ?? null,
+              preferredModelId: input.preferredModelId ?? null,
+              ...(res.ok
+                ? { providerId: res.providerId, modelId: res.modelId, reason: res.reason ?? null }
+                : { heldReason: res.heldReason, detail: res.detail }),
+            },
+          });
+          return res;
+        },
       },
     );
     botTurnRunnerRef = botTurnRunner;
@@ -2266,12 +2344,6 @@ export async function buildServer(
     pluginHost.attachCapabilityProviders(schedulingOrchestrator);
 
     const serverStartedAt = Date.now();
-    const serverModulePath = fileURLToPath(import.meta.url);
-    const serverDistDir = path.dirname(serverModulePath);
-    const monorepoRoot = path.resolve(serverDistDir, "../../..");
-    const serverRuntimeMode =
-      options?.serverRuntimeMode ??
-      detectServerRuntimeMode(serverDistDir, monorepoRoot);
     const ctx: AppContext = {
       config,
       db,
@@ -2332,6 +2404,7 @@ export async function buildServer(
       pluginHost,
       serverStartedAt,
       serverRuntimeMode,
+      localDiagnosticLogger,
       monorepoRoot,
       onRequestServerRestart: options?.onRequestServerRestart,
       runSelfRebuild: options?.runSelfRebuild,
@@ -2529,6 +2602,7 @@ export async function buildServer(
       wsHub,
       db,
       localDesktopAuth,
+      localDiagnosticLogger,
       transcriptCoalescer,
       dispatcherService,
       schedulingOrchestrator,
@@ -2541,6 +2615,12 @@ export async function buildServer(
       close,
     };
   } catch (err) {
+    localDiagnosticLogger.logError({
+      domain: "system",
+      event: "system.startup_error",
+      error: err,
+      message: "Server initialization failed",
+    });
     serverClosing = true;
     if (cleanupMemorySweepTimer) {
       clearInterval(cleanupMemorySweepTimer);

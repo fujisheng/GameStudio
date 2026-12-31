@@ -36,6 +36,7 @@ export interface WorkerSessionBreadcrumbProps {
   taskTitle: string;
   roleLabel: string;
   status: string;
+  elapsedLabel?: string | null;
   returnView?: ProjectViewMode | null;
   siblingJobs?: ReadonlyArray<WorkerSessionBreadcrumbSibling>;
   workers?: ReadonlyArray<WorkerSessionSummary>;
@@ -65,6 +66,7 @@ export function WorkerSessionBreadcrumb({
   taskTitle,
   roleLabel,
   status,
+  elapsedLabel = null,
   returnView = null,
   siblingJobs = [],
   workers = [],
@@ -477,6 +479,14 @@ export function WorkerSessionBreadcrumb({
       >
         <StatusSignalIndicator signal={signal} showQuietIcon />
         <span className={statusMeta.textClass}>{statusMeta.label}</span>
+        {elapsedLabel ? (
+          <span
+            data-testid={`${testIdPrefix}-elapsed`}
+            className="font-mono text-[11px] font-normal tabular-nums text-[var(--faint-foreground,var(--gs-text-muted))]"
+          >
+            {elapsedLabel}
+          </span>
+        ) : null}
       </span>
 
       {isAdHoc && (onLinkWorkItem || onConvertToWorkItem) ? (

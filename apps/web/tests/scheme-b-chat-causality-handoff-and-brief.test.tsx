@@ -18,7 +18,7 @@ import {
 import { OrgMessageCard } from "../src/components/v3/comm/OrgMessageCard";
 import { SupervisorBriefCard } from "../src/components/v3/comm/SupervisorBriefCard";
 
-const NOW = Date.UTC(2026, 11, 31, 1, 57, 0); // 09:57 CST
+const NOW = Date.now() - 60_000; // Always within today so HH:MM formatting never rolls over at midnight
 
 const DIRECTOR: ProjectOrgMember = {
   id: "pm-dir",

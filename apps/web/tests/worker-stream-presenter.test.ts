@@ -186,7 +186,7 @@ describe("worker-stream-presenter (Orca-style collapsible event stream)", () => 
       expect(groupedRun.summary.durationLabel).toBe("1.8s");
       expect(groupedRun.summary.hasIssues).toBe(true);
       expect(groupedRun.summary.isLive).toBe(true);
-      expect(groupedRun.summary.headline).toBe("已执行 4 步过程");
+      expect(groupedRun.summary.headline).toBe("已执行 7 步过程");
       expect(groupedRun.summary.detailLine).toContain("读取 1");
       expect(groupedRun.summary.detailLine).toContain("思考 3");
       expect(groupedRun.summary.detailLine).toContain("1 项失败");

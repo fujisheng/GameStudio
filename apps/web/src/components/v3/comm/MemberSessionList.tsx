@@ -10,6 +10,7 @@ import {
 } from "../../../lib/v3/chat-bot-tree";
 import type { CommMemberPrefs } from "../../../lib/v3/workspace-state";
 import { MemberAvatar } from "../../MemberAvatar";
+import { sanitizeSupervisorPreview } from "../../../lib/v3/chat-bot-tree";
 import { StudioIcon } from "../../icons";
 import { CountBadge } from "../../ui/Badge";
 import { StatusDot } from "../../ui/StatusDot";
@@ -101,10 +102,11 @@ function MemberRowItem({
   const hasRunning = sessions.some(
     (s) => s.activeTurnStatus === "running" || s.activeTurnStatus === "queued",
   );
-  const snippet =
+  const rawSnippet =
     latestSession?.lastMessagePreview?.trim() ||
     latestSession?.title?.trim() ||
-    "暂无会话记录";
+    "";
+  const snippet = rawSnippet ? sanitizeSupervisorPreview(rawSnippet) : "暂无会话记录";
   const timeText = formatCommTime(latestSession?.updatedAt);
   const roleText = member.title?.trim() || (isBot ? "AI 成员" : "协作成员");
   const canExpand = sessions.length > 0 || isExpanded;
@@ -189,12 +191,12 @@ function MemberRowItem({
                 {timeText ? (
                   <span
                     data-testid={`comm-member-time-${member.memberId}`}
-                    className="gs-comm-row-time font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-muted))] transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
+                    className="gs-comm-row-time font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-muted))] transition-opacity group-hover:opacity-0"
                   >
                     {timeText}
                   </span>
                 ) : null}
-                <div className="gs-comm-row-actions pointer-events-none absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-0.5 pl-1.5 group-hover:pointer-events-auto group-focus-within:pointer-events-auto">
+                <div className="gs-comm-row-actions pointer-events-none absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-0.5 pl-1.5 group-hover:pointer-events-auto">
                   <button
                     type="button"
                     data-testid={`comm-member-more-${member.memberId}`}
@@ -214,7 +216,7 @@ function MemberRowItem({
                         ev.stopPropagation();
                         onToggleExpand(member.memberId, !isExpanded);
                       }}
-                      className="gs-comm-row-expand gs-comm-row-action-btn pointer-events-none inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border-0 bg-transparent opacity-0 transition-opacity hover:text-[var(--foreground,var(--gs-text))] group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+                      className="gs-comm-row-expand gs-comm-row-action-btn pointer-events-none inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border-0 bg-transparent opacity-0 transition-opacity hover:text-[var(--foreground,var(--gs-text))] group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
                     >
                       <StudioIcon
                         name={isExpanded ? "chevron-down" : "chevron-right"}
@@ -652,7 +654,7 @@ function MemberRowItem({
         <div className="flex shrink-0 flex-col items-end justify-center gap-1 self-stretch py-1.5">
           <div className="relative flex h-[20px] min-w-[32px] items-center justify-end">
             {timeText ? (
-              <span className="font-mono text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
+              <span className="gs-comm-row-time font-mono text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums transition-opacity group-hover:opacity-0">
                 {timeText}
               </span>
             ) : null}

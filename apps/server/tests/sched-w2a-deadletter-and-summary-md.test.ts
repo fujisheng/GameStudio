@@ -581,7 +581,7 @@ describe("Wave 2A: Dead-letter fast-fail, explore downgrade, summary_md SQL fix,
       headers: { cookie: adminCookie },
     });
     expect(getDef.statusCode).toBe(200);
-    expect(getDef.json().runtimeConfig.workspacePolicy.defaultMode).toBe("adaptive_worktree");
+    expect(getDef.json().runtimeConfig.workspacePolicy.defaultMode).toBe("full_worktree");
     expect(getDef.json().runtimeConfig.workspacePolicy.readonlyMode).toBe("shared_readonly");
 
     const patchBad = await server.app.inject({

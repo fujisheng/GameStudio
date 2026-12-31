@@ -1,3 +1,4 @@
+import { getDefaultLocalDiagnosticLogger } from "../diagnostics/index.js";
 import {
   DISPATCH_ACTIVITY_PROFILES,
   DEFAULT_MODEL_POOL_CONFIG,
@@ -692,7 +693,7 @@ export class CapabilityDispatchResolver {
           }
         }
       }
-      return resolveModelPoolDispatch(request, {
+      const decision = resolveModelPoolDispatch(request, {
         providers: effectiveProviders.map((prov) => ({
           ...prov,
           capabilities: getProviderEffectiveCapabilities(
@@ -711,6 +712,25 @@ export class CapabilityDispatchResolver {
           getProfile(env.profilesByProvider, pid).extractPoolId(mid),
         extractCanonicalModelId: (mid) => normalizeCanonicalModelId(mid),
       });
+      getDefaultLocalDiagnosticLogger().log(decision.resolved ? "debug" : "warn", {
+        domain: "routing",
+        event: "routing.selected",
+        message: decision.reasonSummary,
+        payload: {
+          activity: request.activity ?? "code_build",
+          path: "v3_model_pool",
+          resolved: decision.resolved,
+          selectionSource: decision.selectionSource,
+          providerId: decision.selected?.providerId ?? null,
+          modelId: decision.selected?.modelId ?? null,
+          modelTier: decision.selected?.effectiveTier ?? null,
+          effort: decision.selected?.effort ?? null,
+          candidatePoolSize: env.modelPool.entries.length,
+          cooledPoolCount: cooledPoolKeys.size,
+          skippedCount: decision.skippedCandidates.length,
+        },
+      });
+      return decision;
     }
 
     const reqActivity: DispatchActivityId = request.activity ?? "code_build";
@@ -1391,7 +1411,7 @@ export class CapabilityDispatchResolver {
         reasonDetail ??
         `已按「${activityProfile.label} · ${difficulty}」通过${sourceLabelMap[source]}选中 ${label}${resolvedEffort ? `（推理强度 ${resolvedEffort}）` : ""}${imageGenSuffix}。`;
 
-      return {
+      const decision: DispatchDecisionRecord = {
         resolved: true,
         selected: {
           providerId: picked.provider.id,
@@ -1411,6 +1431,27 @@ export class CapabilityDispatchResolver {
         fallbackPreview,
         skippedCandidates,
       };
+      getDefaultLocalDiagnosticLogger().logDebug({
+        domain: "routing",
+        event: "routing.selected",
+        message: reasonSummary,
+        payload: {
+          activity: reqActivity,
+          path: "legacy_catalog",
+          resolved: true,
+          selectionSource: source,
+          providerId: picked.provider.id,
+          modelId: picked.entry.modelId,
+          modelTier: picked.nonFreeTier,
+          effort: resolvedEffort,
+          candidatePoolSize: poolCandidates.length,
+          cooledPoolCount: skippedCandidates.filter(
+            (s) => s.reason === "pool_cooldown" || s.reason === "visited_pool",
+          ).length,
+          skippedCount: skippedCandidates.length,
+        },
+      });
+      return decision;
     };
 
     // ─── Step 3: Quota Failover Priority (F1 -> F2) ─────────────────────
@@ -1673,7 +1714,7 @@ export class CapabilityDispatchResolver {
       reasonSummary = `未找到满足「${activityProfile.label} · 最低档位 ${minTier}」的健康模型（共跳过 ${skippedCandidates.length} 个候选），已停止并保留现场。`;
     }
 
-    return {
+    const stoppedDecision: DispatchDecisionRecord = {
       resolved: false,
       selectionSource: "stopped_no_qualified",
       reasonSummary,
@@ -1681,5 +1722,23 @@ export class CapabilityDispatchResolver {
       fallbackPreview: [],
       skippedCandidates,
     };
+    getDefaultLocalDiagnosticLogger().logWarn({
+      domain: "routing",
+      event: "routing.selected",
+      message: reasonSummary,
+      payload: {
+        activity: reqActivity,
+        path: "legacy_catalog",
+        resolved: false,
+        selectionSource: "stopped_no_qualified",
+        providerId: null,
+        modelId: null,
+        modelTier: null,
+        candidatePoolSize: poolCandidates.length,
+        cooledPoolCount: cooledCount,
+        skippedCount: skippedCandidates.length,
+      },
+    });
+    return stoppedDecision;
   }
 }

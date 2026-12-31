@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildTaskArtifactViewModel,
+  isFormalPublishedDocPath,
   sanitizeTaskArtifactSummary,
   type WorkItem,
   type WorkItemDetail,
@@ -432,5 +433,84 @@ describe("packages/protocol task-artifacts SSOT view model", () => {
     ).toBe("请修复战斗卡顿 排查 GC 分配");
     expect(sanitizeTaskArtifactSummary("   ")).toBe("");
     expect(sanitizeTaskArtifactSummary(null)).toBe("");
+  });
+
+  it("keeps QA/process screenshots out of publishedDocs and exposes them in reportMediaItems and processRecords[].mediaItems", () => {
+    expect(isFormalPublishedDocPath("docs/design/gdd.md")).toBe(true);
+    expect(isFormalPublishedDocPath("docs/tech/architecture.md")).toBe(true);
+    expect(isFormalPublishedDocPath("/api/projects/p1/task-reports/t1/media/shot.png")).toBe(false);
+    expect(isFormalPublishedDocPath("api/projects/p1/task-reports/t1/media/shot.png")).toBe(false);
+    expect(isFormalPublishedDocPath("docs/qa/screenshots/home.png")).toBe(false);
+    expect(isFormalPublishedDocPath("docs/screenshots/panel.webp")).toBe(false);
+    expect(isFormalPublishedDocPath("artifacts/qa/verify.jpg")).toBe(false);
+    expect(isFormalPublishedDocPath("assets/preview.svg")).toBe(false);
+
+    const mediaUrl = "/api/projects/proj-1/task-reports/tkt-ui/media/desktop-light.png";
+    const detail: WorkItemDetail = {
+      item: makeWorkItem({ id: "wi-ui", number: 201, itemType: "task", title: "UI 验收截图分离" }),
+      checklists: [],
+      dependencies: [],
+      dependents: [],
+      watcherMemberIds: [],
+      events: [],
+      links: [],
+      linkedTickets: [
+        {
+          id: "tkt-ui",
+          title: "UI 调整与截图",
+          roleLabel: "QA",
+          status: "done",
+          ticketStatus: "merged",
+          updatedAt: NOW,
+          hasReport: true,
+        },
+      ],
+      linkedReports: [
+        {
+          taskId: "tkt-ui",
+          title: "QA 截图报告",
+          reportType: "ui_ux_craft",
+          status: "done",
+          executiveSummary: "完成双主题截图验收。",
+          changedFiles: ["apps/web/src/App.tsx"],
+          processArtifacts: [
+            {
+              path: mediaUrl,
+              title: "desktop-light.png",
+              kind: "image",
+              rawUrl: mediaUrl,
+              sourceTaskId: "tkt-ui",
+            },
+          ],
+          visualShowcasePaths: [
+            "docs/qa/screenshots/mobile-dark.png",
+          ],
+          wikiDocsUpdated: [
+            { path: mediaUrl, title: "不应进入正式文档" },
+            { path: "docs/qa/screenshots/qa-shot.png", title: "不应进入正式文档" },
+          ],
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+      ],
+      linkedExplorePlans: [],
+      childWorkItems: [],
+      linkedDocs: [
+        {
+          path: "docs/qa/screenshots/mobile-dark.png",
+          title: "QA 过程截图",
+          source: "report_artifact",
+        },
+      ],
+    };
+
+    const vm = buildTaskArtifactViewModel({ projectId: "proj-1", detail });
+    expect(vm.publishedDocs).toEqual([]);
+    expect(vm.reportMediaItems).toBeDefined();
+    expect(vm.reportMediaItems!.length).toBeGreaterThanOrEqual(2);
+    expect(vm.reportMediaItems!.some((m) => m.src === mediaUrl)).toBe(true);
+    expect(vm.reportMediaItems!.some((m) => m.sourcePath === "docs/qa/screenshots/mobile-dark.png")).toBe(true);
+    const rec = vm.processRecords.find((r) => r.id === "tkt-ui" || r.kind === "task_report");
+    expect(rec?.mediaItems?.length).toBeGreaterThanOrEqual(2);
   });
 });

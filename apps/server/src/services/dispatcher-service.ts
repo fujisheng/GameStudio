@@ -139,7 +139,9 @@ export class DispatcherService {
   private readonly evolutionService: EvolutionService;
 
   constructor(deps: DispatcherServiceDeps) {
-    const taskReportService = new TaskReportService(deps.db);
+    const taskReportService = new TaskReportService(deps.db, {
+      dataDir: deps.config.dataDir,
+    });
     const taskReportDiffService = new TaskReportDiffService(deps.db);
     const reportAnnotationService = new ReportAnnotationService(deps.db);
     const globalBoardService = new GlobalBoardService(
@@ -554,6 +556,24 @@ export class DispatcherService {
     taskId: string,
   ): { report: TaskReportRecord } {
     return knowledgeReports.getProjectTaskReport(this.ctx, projectId, taskId);
+  }
+
+  getProjectTaskReportMediaFile(
+    projectId: string,
+    taskId: string,
+    filename: string,
+  ): {
+    absPath: string;
+    mimeType: string;
+    sizeBytes: number;
+    fileName: string;
+  } {
+    return knowledgeReports.getProjectTaskReportMediaFile(
+      this.ctx,
+      projectId,
+      taskId,
+      filename,
+    );
   }
 
   upsertProjectTaskReport(

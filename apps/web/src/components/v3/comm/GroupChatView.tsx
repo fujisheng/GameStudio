@@ -7,7 +7,13 @@ import {
   type ProjectOrgMember,
   type StructuredMention,
 } from "@gamestudio/protocol";
-import { api, dispatchAttachmentUrl } from "../../../lib/api";
+import {
+  api,
+  dispatchAttachmentUrl,
+  formatFriendlyApiError,
+  isUnauthorizedApiError,
+  trySilentLocalDesktopReauth,
+} from "../../../lib/api";
 import {
   archiveThread,
   formatCommTime,
@@ -242,7 +248,7 @@ export function GroupChatView({
       }
     } catch (err) {
       if (reqSeqRef.current !== seq) return;
-      setError(err instanceof Error ? err.message : "加载群聊消息失败");
+      setError(formatFriendlyApiError(err, "加载群聊消息失败"));
       setLoadedSessionKey(reqSessionKey);
     } finally {
       if (reqSeqRef.current === seq) {
@@ -915,8 +921,15 @@ export function GroupChatView({
           <ErrorState
             size="sm"
             title="消息加载失败"
-            message={error}
-            onRetry={() => void loadMessages()}
+            message={formatFriendlyApiError(error)}
+            retryLabel={isUnauthorizedApiError(error) ? "重新连接" : "重试"}
+            onRetry={() => {
+              if (isUnauthorizedApiError(error)) {
+                void trySilentLocalDesktopReauth().finally(() => void loadMessages());
+              } else {
+                void loadMessages();
+              }
+            }}
           />
         ) : rootMessages.length === 0 ? (
           <EmptyState
@@ -1240,13 +1253,54 @@ export function GroupChatView({
                 messages={messages}
                 onJumpToMessage={handleSelectOutlineTurn}
               />
+              {error && messages.length > 0 ? (
+                <div
+                  role="alert"
+                  className="gs-callout gs-callout-danger mb-1.5 flex items-center justify-between gap-2 rounded-[8px] px-3 py-1.5 text-[12px]"
+                >
+                  <span className="min-w-0 truncate">{formatFriendlyApiError(error)}</span>
+                  <button
+                    type="button"
+                    data-testid={
+                      isUnauthorizedApiError(error)
+                        ? "chat-reconnect-auth-btn"
+                        : "group-chat-retry-btn"
+                    }
+                    onClick={() => {
+                      if (isUnauthorizedApiError(error)) {
+                        void trySilentLocalDesktopReauth().finally(() => void loadMessages());
+                      } else {
+                        void loadMessages();
+                      }
+                    }}
+                    className="gs-btn-ghost shrink-0 rounded-[6px] px-2 py-0.5 text-[11px] font-medium"
+                  >
+                    {isUnauthorizedApiError(error) ? "重新连接" : "重试"}
+                  </button>
+                </div>
+              ) : null}
               {sendError ? (
                 <div
                   role="alert"
                   data-testid="group-chat-send-error"
-                  className="gs-callout gs-callout-danger mb-1.5 rounded-[8px] px-3 py-1.5 text-[12px]"
+                  className="gs-callout gs-callout-danger mb-1.5 flex items-center justify-between gap-2 rounded-[8px] px-3 py-1.5 text-[12px]"
                 >
-                  {sendError}
+                  <span className="min-w-0 truncate">{formatFriendlyApiError(sendError)}</span>
+                  {isUnauthorizedApiError(sendError) ? (
+                    <button
+                      type="button"
+                      data-testid="chat-reconnect-auth-btn"
+                      onClick={() => {
+                        void trySilentLocalDesktopReauth().finally(() => {
+                          setSendError(null);
+                          void loadMessages();
+                        });
+                      }}
+                      className="gs-btn-ghost shrink-0 rounded-[6px] px-2 py-0.5 text-[11px] font-medium"
+                    >
+                      重新连接
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </>

@@ -589,13 +589,27 @@ export function parseWorkerRequestMergeArgs(rawArgs: Record<string, unknown>) {
   }
   const summary = extractFallbackSummary(rawArgs, taskReport, null);
   if (!summary) {
-    throw new Error("worker_request_merge requires a non-empty 'summary'");
+    throw new Error(
+      "worker_request_merge requires a non-empty 'summary'. Optional 'taskReport' subfields: decisions[].{title, decision}, technicalChoices[].{topic, chosen, rationale}, architecture.modules[].{name, responsibility}.",
+    );
   }
-  return WorkerRequestMergeArgsSchema.parse({
-    summary,
-    ...(verificationEvidence ? { verificationEvidence } : {}),
-    ...(taskReport ? { taskReport } : {}),
-  });
+  try {
+    return WorkerRequestMergeArgsSchema.parse({
+      summary,
+      ...(verificationEvidence ? { verificationEvidence } : {}),
+      ...(taskReport ? { taskReport } : {}),
+    });
+  } catch (err) {
+    if (err instanceof z.ZodError) {
+      const detail = err.issues
+        .map((i) => `${i.path.join(".") || "args"}: ${i.message}`)
+        .join("; ");
+      throw new Error(
+        `worker_request_merge invalid parameters (${detail}). Required subfields: summary; taskReport.decisions[].{title, decision}; taskReport.technicalChoices[].{topic, chosen, rationale}; taskReport.architecture.modules[].{name, responsibility}.`,
+      );
+    }
+    throw err;
+  }
 }
 
 export const WorkerReadContextArgsSchema = z.object({

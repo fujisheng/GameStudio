@@ -9,6 +9,7 @@ import {
 import { isLoopbackRemoteAddress } from "../../auth/local-desktop-auth.js";
 import { collectLanUrls } from "../../services/lan-discovery-service.js";
 import { ServiceError } from "../../services/json-helpers.js";
+import { logRuntimeEvent, sanitizeLogPath } from "../../lib/runtime-log.js";
 import {
   assertUserPermission,
   extractUserSessionToken,
@@ -59,13 +60,25 @@ export async function registerAuthRoutes(
   app.post("/api/auth/login", async (req, reply) => {
     const body = validateInput(LoginBodySchema, req.body, "INVALID_LOGIN_INPUT");
     const username = body.username ?? ctx.config.adminUsername;
-    const { sessionToken, user } = ctx.authService.loginWithPassword(
-      username,
-      body.password,
-      typeof req.headers["user-agent"] === "string"
-        ? req.headers["user-agent"]
-        : undefined,
-    );
+    let loginResult: ReturnType<typeof ctx.authService.loginWithPassword>;
+    try {
+      loginResult = ctx.authService.loginWithPassword(
+        username,
+        body.password,
+        typeof req.headers["user-agent"] === "string"
+          ? req.headers["user-agent"]
+          : undefined,
+      );
+    } catch (err) {
+      logRuntimeEvent("warn", "http.auth", "login_failed", {
+        username,
+        path: sanitizeLogPath(req.url),
+        remoteAddress: req.socket?.remoteAddress ?? null,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    }
+    const { sessionToken, user } = loginResult;
 
     reply.setCookie(ctx.config.cookieName, sessionToken, {
       httpOnly: true,
@@ -93,12 +106,23 @@ export async function registerAuthRoutes(
   app.post("/api/auth/local-desktop-bootstrap", async (req, reply) => {
     const localAuth = ctx.localDesktopAuth;
     if (!localAuth || !localAuth.isEnabled()) {
+      logRuntimeEvent("warn", "http.auth", "local_desktop_bootstrap_rejected", {
+        statusCode: 403,
+        code: "LOCAL_AUTO_AUTH_DISABLED",
+        remoteAddress: req.socket?.remoteAddress ?? null,
+      });
       return reply.status(403).send({
         error: "Local desktop auto-auth is disabled",
         code: "LOCAL_AUTO_AUTH_DISABLED",
       });
     }
     if (!isLoopbackRemoteAddress(req.socket.remoteAddress)) {
+      logRuntimeEvent("warn", "http.auth", "local_desktop_bootstrap_rejected", {
+        statusCode: 403,
+        code: "LOCAL_AUTO_AUTH_FORBIDDEN",
+        reason: "non_loopback",
+        remoteAddress: req.socket?.remoteAddress ?? null,
+      });
       return reply.status(403).send({
         error: "Local desktop auto-auth is only allowed from loopback",
         code: "LOCAL_AUTO_AUTH_FORBIDDEN",
@@ -110,6 +134,17 @@ export async function registerAuthRoutes(
       req.headers["x-gamestudio-via-relay"] !== undefined ||
       req.headers["x-relay-token"] !== undefined
     ) {
+      logRuntimeEvent("warn", "http.auth", "local_desktop_bootstrap_rejected", {
+        statusCode: 403,
+        code: "LOCAL_AUTO_AUTH_FORBIDDEN",
+        reason: "disallowed_header",
+        remoteAddress: req.socket?.remoteAddress ?? null,
+        hasOrigin: req.headers.origin !== undefined,
+        hasSecFetchSite: req.headers["sec-fetch-site"] !== undefined,
+        hasRelayHeader:
+          req.headers["x-gamestudio-via-relay"] !== undefined ||
+          req.headers["x-relay-token"] !== undefined,
+      });
       return reply.status(403).send({
         error: "Browser or relayed local desktop auto-auth requests are forbidden",
         code: "LOCAL_AUTO_AUTH_FORBIDDEN",
@@ -117,6 +152,12 @@ export async function registerAuthRoutes(
     }
     const rl = localAuth.consumeRateLimit();
     if (!rl.allowed) {
+      logRuntimeEvent("warn", "http.auth", "local_desktop_bootstrap_rejected", {
+        statusCode: 429,
+        code: "LOCAL_AUTO_AUTH_RATE_LIMITED",
+        remoteAddress: req.socket?.remoteAddress ?? null,
+        retryAfterSec: rl.retryAfterSec,
+      });
       reply.header("Retry-After", String(rl.retryAfterSec));
       return reply.status(429).send({
         error: "Too many local desktop auto-auth requests",
@@ -125,12 +166,42 @@ export async function registerAuthRoutes(
     }
     const secretHeader = req.headers["x-gamestudio-local-bootstrap-secret"];
     if (typeof secretHeader !== "string" || !localAuth.verifySecret(secretHeader)) {
+      logRuntimeEvent("warn", "http.auth", "local_desktop_bootstrap_rejected", {
+        statusCode: 401,
+        code: "LOCAL_AUTO_AUTH_INVALID_SECRET",
+        remoteAddress: req.socket?.remoteAddress ?? null,
+        hadSecretHeader: typeof secretHeader === "string" && secretHeader.length > 0,
+      });
       return reply.status(401).send({
         error: "Invalid local desktop bootstrap secret",
         code: "LOCAL_AUTO_AUTH_INVALID_SECRET",
       });
     }
-    const { sessionToken, user } = ctx.authService.createLocalDesktopSession();
+    const rawKindHeader =
+      typeof req.headers["x-gamestudio-local-client-kind"] === "string"
+        ? req.headers["x-gamestudio-local-client-kind"].trim().toLowerCase()
+        : "";
+    const rawKindBody =
+      req.body && typeof req.body === "object" && !Array.isArray(req.body)
+        ? String((req.body as Record<string, unknown>).clientKind ?? "")
+            .trim()
+            .toLowerCase()
+        : "";
+    const rawClientKind = rawKindHeader || rawKindBody;
+    const clientKind =
+      rawClientKind === "probe" ||
+      rawClientKind === "cli" ||
+      rawClientKind === "probe_or_cli"
+        ? "probe_or_cli"
+        : "desktop_interactive";
+    const { sessionToken, user } = ctx.authService.createLocalDesktopSession({
+      clientKind,
+    });
+    logRuntimeEvent("info", "http.auth", "local_desktop_bootstrap_issued", {
+      userId: user.id,
+      clientKind,
+      remoteAddress: req.socket?.remoteAddress ?? null,
+    });
     return reply.status(200).send({
       user,
       memberId: ctx.memberIdentityService.resolveMemberIdForUser(

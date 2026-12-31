@@ -343,6 +343,12 @@ export function TaskInlinePropertiesBar({
               size="xs"
               kind={assigneeMember?.kind ?? (effectiveAssigneeDisplay?.kind === "delegated_worker" ? "bot" : "human")}
               avatar={item.assignee?.avatar ?? null}
+              avatarId={
+                item.assignee?.avatar || assigneeMember?.avatarUrl
+                  ? undefined
+                  : (assigneeMember?.avatarId ?? undefined)
+              }
+              avatarUrl={assigneeMember?.avatarUrl ?? null}
               displayName={assigneeCleanName}
             />
           ) : (

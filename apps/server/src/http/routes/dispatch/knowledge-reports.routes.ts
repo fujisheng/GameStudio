@@ -261,6 +261,33 @@ export function registerKnowledgeReportsRoutes(
     },
   );
 
+  app.get(
+    "/api/projects/:projectId/task-reports/:taskId/media/:filename",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId, taskId, filename } = req.params as {
+        projectId: string;
+        taskId: string;
+        filename: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const resolved = ctx.dispatcherService.getProjectTaskReportMediaFile(
+        projectId,
+        taskId,
+        filename,
+      );
+      reply.header("X-Content-Type-Options", "nosniff");
+      reply.header("Content-Security-Policy", "sandbox; default-src 'none'");
+      return sendRangeAwareFile(req, reply, {
+        absPath: resolved.absPath,
+        mimeType: resolved.mimeType,
+        sizeBytes: resolved.sizeBytes,
+        cacheControl: "private, max-age=86400, immutable",
+      });
+    },
+  );
+
   app.put(
     "/api/projects/:projectId/task-reports/:taskId",
     { preHandler: userGuard },

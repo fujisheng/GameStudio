@@ -82,6 +82,9 @@ import {
   type ReportReviewConversionPayload,
   type StandingRuleProposal,
   type WorkerJob,
+  formatFriendlyApiError,
+  isUnauthorizedApiError,
+  trySilentLocalDesktopReauth,
 } from "../lib/api";
 import { isExplorePlanConverted } from "@gamestudio/protocol";
 import { buildGamePreviewHref } from "../lib/plugins";
@@ -924,7 +927,7 @@ export function ProjectDispatcherChatView({
         if (requestSeqRef.current !== reqSeq) {
           return;
         }
-        setError(err instanceof Error ? err.message : "加载对话状态失败");
+        setError(formatFriendlyApiError(err, "加载对话状态失败"));
       } finally {
         if (requestSeqRef.current === reqSeq) {
           setLoading(false);
@@ -2750,17 +2753,32 @@ export function ProjectDispatcherChatView({
                       </div>
                     )}
                     <div className="flex flex-wrap items-center justify-center gap-1.5">
-                      <h3 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--foreground,var(--gs-text-strong))]">
-                        {directorMember
+                      {(() => {
+                        const heading = directorMember
                           ? directorMember.displayName
-                          : `「${activeProject.name}」总控`}
-                      </h3>
-                      <span aria-hidden="true" className="text-[12px] text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
-                      <span className="text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        {directorMember
+                          : `「${activeProject.name}」总控`;
+                        const roleLabel = directorMember
                           ? (directorMember.title || formatOrgRoleLabel(directorMember.orgRole)).replaceAll("项目总管", "项目主管")
-                          : "项目总控"}
-                      </span>
+                          : "项目总控";
+                        const norm = (s: string) =>
+                          s.trim().replace(/\s+/g, "").replaceAll("项目总管", "项目主管").toLowerCase();
+                        const showRole = Boolean(roleLabel && norm(roleLabel) !== norm(heading));
+                        return (
+                          <>
+                            <h3 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--foreground,var(--gs-text-strong))]">
+                              {heading}
+                            </h3>
+                            {showRole ? (
+                              <>
+                                <span aria-hidden="true" className="text-[12px] text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
+                                <span className="text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                  {roleLabel}
+                                </span>
+                              </>
+                            ) : null}
+                          </>
+                        );
+                      })()}
                     </div>
                     <p className="mx-auto max-w-[580px] text-[13px] text-balance text-[var(--muted-foreground,var(--gs-text-muted))] leading-relaxed">
                       <span>
@@ -4138,16 +4156,31 @@ export function ProjectDispatcherChatView({
             </div>
 
             {error && (
-            <div className="shrink-0 px-5 sm:px-8 pb-2">
-              <div className="gs-callout gs-callout-danger mx-auto flex w-full max-w-[760px] items-center justify-between gap-2 rounded-xl px-3.5 py-2 text-xs">
-                <span className="min-w-0 truncate">{error}</span>
+            <div className="shrink-0 px-5 sm:px-8 pt-2 pb-2">
+              <div
+                role="alert"
+                className="gs-callout gs-callout-danger mx-auto flex w-full max-w-[760px] items-center justify-between gap-2 rounded-xl px-3.5 py-2 text-xs"
+              >
+                <span className="min-w-0 truncate">{formatFriendlyApiError(error)}</span>
                 <button
                   type="button"
-                  data-testid="dispatch-inline-retry-button"
-                  onClick={() => void loadDispatch({ resetWindow: false })}
+                  data-testid={
+                    isUnauthorizedApiError(error)
+                      ? "chat-reconnect-auth-btn"
+                      : "dispatch-inline-retry-button"
+                  }
+                  onClick={() => {
+                    if (isUnauthorizedApiError(error)) {
+                      void trySilentLocalDesktopReauth().finally(() => {
+                        void loadDispatch({ resetWindow: false });
+                      });
+                    } else {
+                      void loadDispatch({ resetWindow: false });
+                    }
+                  }}
                   className="gs-btn-ghost shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium transition"
                 >
-                  重试
+                  {isUnauthorizedApiError(error) ? "重新连接" : "重试"}
                 </button>
               </div>
             </div>

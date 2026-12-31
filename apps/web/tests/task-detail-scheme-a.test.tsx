@@ -296,8 +296,14 @@ describe("Item 125 Stage 1 — Scheme A Task Detail Canvas & Pure-Reference Summ
     expect(screen.getByTestId("work-detail-summary-entry")).toBeInTheDocument();
     expect(screen.getByTestId("work-detail-published-docs-section")).toBeInTheDocument();
     expect(screen.getByTestId("work-detail-published-doc-docs/design/boss-gdd.md")).toBeInTheDocument();
-    expect(screen.getByTestId("work-detail-art-strip")).toBeInTheDocument();
-    expect(screen.getByTestId("work-detail-process-records-section")).toBeInTheDocument();
+    expect(screen.queryByTestId("work-detail-art-strip")).toBeNull();
+    const processSection = screen.getByTestId("work-detail-process-records-section");
+    expect(processSection).toBeInTheDocument();
+    expect(
+      processSection.querySelector(
+        "[data-testid='work-detail-process-thumbnails'], [data-testid^='work-detail-process-record-media-']",
+      ),
+    ).not.toBeNull();
     expect(screen.getByTestId("work-detail-subtask-wi-129")).toBeInTheDocument();
     expect(screen.queryByTestId("work-detail-properties-inspector")).toBeNull();
 

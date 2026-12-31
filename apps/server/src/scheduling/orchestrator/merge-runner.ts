@@ -96,6 +96,7 @@ import {
 } from "../../services/dispatch-attachment-service.js";
 import { recordExecutionEvent } from "../../services/execution-trace-service.js";
 import { ServiceError } from "../../services/json-helpers.js";
+import { logRuntimeEvent } from "../../lib/runtime-log.js";
 import { resolveProjectWorkspaceRoot } from "../../services/project-knowledge-service.js";
 import {
   resolveLedgerFileCandidates,
@@ -953,17 +954,34 @@ export async function finalizeMergeOutcome(
         (rec) => rec.stage === "l0_deterministic" && rec.outcome === "resolved",
       ),
     );
+    const mergeShort = (result.mergedCommitSha ?? "").slice(0, 8);
+    const branchSha = result.branchCommitSha ?? null;
+    const branchShort =
+      branchSha && branchSha !== result.mergedCommitSha ? branchSha.slice(0, 8) : null;
+    const commitDesc = branchShort
+      ? `主干合入提交 \`${mergeShort}\`（来源分支提交 \`${branchShort}\`）`
+      : `主干合入提交 \`${mergeShort}\``;
     const mergeOutcomeSummary = didEscalate
-      ? `工单「${t.title}」已自动解决非功能冲突（L1 升档）并通过门禁验证合入主干（commit \`${(result.mergedCommitSha ?? "").slice(0, 8)}\`），临时 Worktree 已清理。`
+      ? `工单「${t.title}」已自动解决非功能冲突（L1 升档）并通过门禁验证合入主干（${commitDesc}），临时 Worktree 已清理。`
       : didDeterministic
-        ? `工单「${t.title}」已通过 L0 确定性自动消解非功能冲突并经门禁合入主干（commit \`${(result.mergedCommitSha ?? "").slice(0, 8)}\`），临时 Worktree 已清理。`
-        : `工单「${t.title}」已通过 ${result.tier} 门禁验证并自动合入主干（commit \`${(result.mergedCommitSha ?? "").slice(0, 8)}\`），临时 Worktree 已清理。`;
+        ? `工单「${t.title}」已通过 L0 确定性自动消解非功能冲突并经门禁合入主干（${commitDesc}），临时 Worktree 已清理。`
+        : `工单「${t.title}」已通过 ${result.tier} 门禁验证并自动合入主干（${commitDesc}），临时 Worktree 已清理。`;
+    logRuntimeEvent("info", "merge.queue", "merged", {
+      projectId,
+      workItemId: t.itemId ?? null,
+      ticketId,
+      tier: result.tier,
+      mergeCommitSha: result.mergedCommitSha,
+      branchCommitSha: branchSha,
+      message: `Ticket merged (${result.tier})`,
+    });
     host.recordTicketCompletionAndMaybeSynthesizeOutcome(projectId, t, {
       title: `已合入主干：${t.title}`,
       detailMd: t.latestReport?.summary ?? "已完成并清理临时 Worktree",
       outcomeCardMd: mergeOutcomeSummary,
       payloadExtra: {
         mergeCommitSha: result.mergedCommitSha,
+        ...(branchSha ? { branchCommitSha: branchSha } : {}),
         tier: result.tier,
       },
     });
@@ -974,6 +992,12 @@ export async function finalizeMergeOutcome(
     });
     await host.evaluateAndEnqueueMergedHooks(projectId, t, result.mergedCommitSha);
   } else if (result.status === "needs_human" && t) {
+    logRuntimeEvent("warn", "merge.queue", "blocked_needs_human", {
+      projectId,
+      workItemId: t.itemId ?? null,
+      ticketId,
+      reason: result.lastError ?? "合并审批或冲突裁决",
+    });
     host.telemetryTracker.transitionPhase(ticketId, "waiting_user_approval", {
       projectId,
       workItemId: t.itemId,

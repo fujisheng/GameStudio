@@ -62,7 +62,7 @@ import {
   TaskDetailHeroHeader,
   TaskDetailHeroTitle,
 } from "./TaskDetailHeroHeader";
-import { TaskInlinePropertiesBar } from "./TaskInlinePropertiesBar";
+import { stripInternalChatIds } from "../../../lib/v3/chat-bot-tree";
 import { TaskProcessRecordsSection } from "./TaskProcessRecordsSection";
 import { TaskPublishedDocsSection } from "./TaskPublishedDocsSection";
 import {
@@ -152,13 +152,14 @@ function formatDateTimeShort(ts: number | null | undefined): string {
   return `${mm}-${dd} ${hh}:${min}`;
 }
 
+import { TaskInlinePropertiesBar } from "./TaskInlinePropertiesBar";
 function normalizeWorkItemDescription(
   raw: string | null | undefined,
   item: Pick<WorkItem, "number"> | null | undefined,
 ): string {
   if (!raw) return "";
   const canonicalKey = item ? formatWorkItemKey(item) : null;
-  let out = raw.replace(/\bitem:(\d+)\b/g, "WI-$1");
+  let out = stripInternalChatIds(raw).replace(/\bitem:(\d+)\b/g, "WI-$1");
   if (canonicalKey) {
     out = out.replace(/（设计稿编号\s+(?:WI-\d+|M\d+)）/g, `（编号 ${canonicalKey}）`);
   }
@@ -537,6 +538,7 @@ export function WorkItemDetailCanvas({
         decisions: [],
         publishedDocs: [],
         processRecords: [],
+        reportMediaItems: [],
       };
     }
     const safeDetail: WorkItemDetail = detail ?? {
@@ -586,6 +588,13 @@ export function WorkItemDetailCanvas({
       if (grandChildren.length === 0) return node;
       const childNodes: TaskSubtaskNode[] = grandChildren.map((gc) => {
         seen.add(gc.id);
+        const resolvedAssignee = gc.assigneeMemberId
+          ? resolveMemberDisplay(gc.assigneeMemberId, memberMap, {
+              preferredName: gc.assignee?.displayName,
+              fallbackLabel: "",
+              currentMemberId: studio?.currentMemberId ?? null,
+            })
+          : null;
         return {
           id: gc.id,
           kind: "work_item",
@@ -603,13 +612,10 @@ export function WorkItemDetailCanvas({
                     : "研发",
           status: gc.status,
           progress: gc.effectiveProgress ?? gc.progressPct ?? (gc.status === "done" ? 100 : 0),
-          assigneeName: gc.assigneeMemberId
-            ? resolveMemberDisplay(gc.assigneeMemberId, memberMap, {
-                preferredName: gc.assignee?.displayName,
-                fallbackLabel: "",
-                currentMemberId: studio?.currentMemberId ?? null,
-              }).displayName || null
+          assigneeName: resolvedAssignee
+            ? resolvedAssignee.displayName || null
             : (gc.assignee?.displayName ?? null),
+          assigneeAvatarUrl: resolvedAssignee?.avatarUrl ?? null,
           outputCount: (gc.reportCount ?? 0) + (gc.childCount ?? 0),
           openTarget: {
             kind: "work_item",
@@ -623,14 +629,6 @@ export function WorkItemDetailCanvas({
     });
   }, [memberMap, project.id, studio?.currentMemberId, viewModel.subtasks, workItems]);
 
-  const artThumbnails = useMemo(
-    () =>
-      viewModel.artifactGroups
-        .find((g) => g.kind === "art_asset")
-        ?.items.filter((i) => Boolean(i.thumbnailUrl)) ?? [],
-    [viewModel.artifactGroups],
-  );
-
   const visiblePublishedDocs = useMemo(
     () =>
       viewModel.publishedDocs.filter(
@@ -640,6 +638,27 @@ export function WorkItemDetailCanvas({
           ),
       ),
     [viewModel.publishedDocs],
+  );
+
+  const hasFormalArtDoc = useMemo(
+    () => visiblePublishedDocs.some((d) => d.category === "art"),
+    [visiblePublishedDocs],
+  );
+
+  const artThumbnails = useMemo(
+    () =>
+      viewModel.artifactGroups
+        .find((g) => g.kind === "art_asset")
+        ?.items.filter((i) => Boolean(i.thumbnailUrl)) ?? [],
+    [viewModel.artifactGroups],
+  );
+
+  const qaProcessThumbnails = useMemo(
+    () =>
+      viewModel.artifactGroups
+        .find((g) => g.kind === "qa_report")
+        ?.items.filter((i) => Boolean(i.thumbnailUrl)) ?? [],
+    [viewModel.artifactGroups],
   );
 
   const parentItem = useMemo(
@@ -1480,6 +1499,7 @@ export function WorkItemDetailCanvas({
                     projectId={project.id}
                     subtasks={nestedSubtasks}
                     ticketLookup={ticketLookup}
+                    memberMap={memberMap}
                     checklists={detail?.checklists ?? []}
                     busy={busy || !detail?.item}
                     showAddChecklistExternal={showAddChecklistExternal}
@@ -1525,7 +1545,7 @@ export function WorkItemDetailCanvas({
                     projectId={project.id}
                     itemId={itemId}
                     publishedDocs={visiblePublishedDocs}
-                    artThumbnails={artThumbnails}
+                    artThumbnails={hasFormalArtDoc ? artThumbnails : []}
                     linkPickerOpen={docLinkPickerOpen}
                     onSetLinkPickerOpen={setDocLinkPickerOpen}
                     busy={busy || !detail?.item}
@@ -1536,6 +1556,12 @@ export function WorkItemDetailCanvas({
                   {/* Layer 5: Task-local Process & Execution Records */}
                   <TaskProcessRecordsSection
                     processRecords={viewModel.processRecords}
+                    processThumbnails={
+                      hasFormalArtDoc
+                        ? qaProcessThumbnails
+                        : [...artThumbnails, ...qaProcessThumbnails]
+                    }
+                    reportMediaItems={viewModel.reportMediaItems ?? []}
                     onOpenTarget={handleOpenTarget}
                     onOpenSummary={handleOpenSummary}
                   />

@@ -678,9 +678,25 @@ export class SupervisorMissionService {
          WHERE mission_id = ? AND archived_at IS NULL`,
       )
       .all(missionId) as Array<{ status: string }>;
+    let workItems: Array<{ status: string; lifecycleStage?: string | null }> = [];
+    try {
+      const wiRows = this.db
+        .prepare(
+          `SELECT status, lifecycle_stage FROM work_items
+           WHERE mission_id = ? AND archived_at IS NULL`,
+        )
+        .all(missionId) as Array<{ status: string; lifecycle_stage?: string | null }>;
+      workItems = wiRows.map((w) => ({
+        status: w.status,
+        lifecycleStage: w.lifecycle_stage ?? null,
+      }));
+    } catch {
+      workItems = [];
+    }
     const nextStatus = projectMissionOperationalStatus({
       currentStatus: existing.status,
       tickets,
+      workItems,
       hasRunningBotTurn: opts?.hasRunningBotTurn,
     });
     if (nextStatus !== existing.status) {

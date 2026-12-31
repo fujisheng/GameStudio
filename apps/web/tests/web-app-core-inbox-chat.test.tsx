@@ -98,6 +98,11 @@ describe("@gamestudio/web PWA & Workbench — Core, Inbox & Chat (1-8)", () => {
 
     render(<App />);
     await openViaCommandPalette(user, "triage");
+    await screen.findByTestId("turn-based-inbox-view");
+    const backBtn2 = await screen.findByRole("button", { name: "返回收件箱列表" }).catch(() => null);
+    if (backBtn2) {
+      await user.click(backBtn2);
+    }
 
     // Image thumbnail & zoom modal
     const thumbImg = await screen.findByAltText("frost-tower-ui.png");
@@ -211,6 +216,11 @@ describe("@gamestudio/web PWA & Workbench — Core, Inbox & Chat (1-8)", () => {
 
     render(<App />);
     await openViaCommandPalette(user, "triage");
+    await screen.findByTestId("turn-based-inbox-view");
+    const backBtn2b = await screen.findByRole("button", { name: "返回收件箱列表" }).catch(() => null);
+    if (backBtn2b) {
+      await user.click(backBtn2b);
+    }
     const gateCard = await screen.findByTestId("gate-card-gate-ui-1");
     await user.type(
       within(gateCard).getByLabelText("审批意见-gate-ui-1"),
@@ -451,6 +461,11 @@ describe("@gamestudio/web PWA & Workbench — Core, Inbox & Chat (1-8)", () => {
     const user = userEvent.setup();
     render(<App />);
     await openViaCommandPalette(user, "triage");
+    await screen.findByTestId("turn-based-inbox-view");
+    const backBtn6 = await screen.findByRole("button", { name: "返回收件箱列表" }).catch(() => null);
+    if (backBtn6) {
+      await user.click(backBtn6);
+    }
 
     const frame1 = (await screen.findByTitle(
       "沙箱预览: bbox-review.html",

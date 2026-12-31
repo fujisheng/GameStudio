@@ -115,15 +115,21 @@ export function projectProgressCapsuleSummary(
   };
 }
 
+export interface ProjectMissionWorkItemLike {
+  status: string;
+  lifecycleStage?: string | null;
+}
+
 export interface ProjectMissionStatusInput {
   currentStatus: SupervisorMissionStatus | string;
   tickets: ReadonlyArray<ProgressCapsuleTicketLike>;
+  workItems?: ReadonlyArray<ProjectMissionWorkItemLike>;
   hasRunningBotTurn?: boolean;
 }
 
 /**
  * Computes the honest operational status of a supervisor mission strictly
- * from its linked tickets and live Bot turn state. Preserves Wave B separation
+ * from its linked tickets, work items, and live Bot turn state. Preserves Wave B separation
  * of duties (never mutates WorkItem kanban columns).
  */
 export function projectMissionOperationalStatus(
@@ -133,15 +139,37 @@ export function projectMissionOperationalStatus(
   if (cur === "completed" || cur === "canceled" || cur === "awaiting_summary") {
     return cur;
   }
-  if (input.tickets.length === 0) {
+  const workItems = input.workItems ?? [];
+  if (input.tickets.length === 0 && workItems.length === 0) {
     return cur;
   }
   const summary = projectProgressCapsuleSummary(input.tickets);
-  const hasLiveWork = summary.activeCount > 0 || summary.queuedCount > 0 || Boolean(input.hasRunningBotTurn);
-  const hasFailureOrBlock = summary.failedCount > 0 || summary.blockedCount > 0;
+  const hasLiveWork =
+    summary.activeCount > 0 || summary.queuedCount > 0 || Boolean(input.hasRunningBotTurn);
+  const hasBlockedWorkItem = workItems.some(
+    (w) => String(w.status ?? "").trim().toLowerCase() === "blocked",
+  );
+  const hasFailureOrBlock =
+    summary.failedCount > 0 || summary.blockedCount > 0 || hasBlockedWorkItem;
 
   if (!hasLiveWork && hasFailureOrBlock) {
     return "blocked";
+  }
+  if (!hasLiveWork && workItems.length > 0) {
+    const allSettledOrReviewing = workItems.every((w) => {
+      const st = String(w.status ?? "").trim().toLowerCase();
+      const stage = String(w.lifecycleStage ?? "").trim().toLowerCase();
+      return st === "done" || st === "canceled" || st === "in_review" || stage === "reviewing";
+    });
+    if (allSettledOrReviewing) {
+      const allCanceled = workItems.every(
+        (w) => String(w.status ?? "").trim().toLowerCase() === "canceled",
+      );
+      if (allCanceled && summary.doneCount === 0) {
+        return "canceled";
+      }
+      return "completed";
+    }
   }
   if (hasLiveWork && cur === "blocked") {
     return "in_progress";

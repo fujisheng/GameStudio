@@ -167,7 +167,9 @@ export class SchedulingOrchestrator {
     this.failoverResolver = new ModelFailoverResolver(this.quotaCooldowns);
     this.capabilityDispatchResolver = new CapabilityDispatchResolver(this.quotaCooldowns);
     this.attachments = new DispatchAttachmentService(deps.db, deps.config);
-    this.taskReports = new TaskReportService(deps.db);
+    this.taskReports = new TaskReportService(deps.db, {
+      dataDir: deps.config.dataDir,
+    });
     this.reportAnnotations = new ReportAnnotationService(deps.db);
     this.harness = new SuperAgentHarnessService(deps.db, {
       dataDir: deps.config.dataDir,
@@ -273,7 +275,16 @@ export class SchedulingOrchestrator {
       statfs: deps.statfs,
       minFreeDiskGbOverride: deps.minFreeDiskGbOverride,
     });
-    this.mergeQueue = new MergeQueueService(deps.db, this.engine, this.worktrees);
+    this.mergeQueue = new MergeQueueService(deps.db, this.engine, this.worktrees, {
+      onBeforeRemoveWorktree: ({ projectId, ticketId, worktreePath, workspaceRoot }) => {
+        this.taskReports.persistExistingReportMediaFromWorktree({
+          projectId,
+          taskId: ticketId,
+          worktreePath,
+          workspaceRoot,
+        });
+      },
+    });
     this.mcpGateway = new SchedulingMcpGateway({
       engine: this.engine,
       mergeQueue: this.mergeQueue,
@@ -383,12 +394,17 @@ export class SchedulingOrchestrator {
               },
               {
                 onCardPersisted: (ev) => {
-                  this.deps.onBroadcastOrgMessageCreated?.(ev.projectId, {
+                  const payload = {
                     threadId: ev.threadId,
                     messageId: ev.messageId,
                     msgType: ev.msgType,
                     ts: ev.ts,
-                  });
+                  };
+                  if (ev.updated && !ev.created) {
+                    this.deps.onBroadcastOrgMessageUpdated?.(ev.projectId, payload);
+                  } else {
+                    this.deps.onBroadcastOrgMessageCreated?.(ev.projectId, payload);
+                  }
                 },
               },
             );

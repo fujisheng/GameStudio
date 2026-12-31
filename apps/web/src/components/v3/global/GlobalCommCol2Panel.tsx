@@ -132,11 +132,11 @@ function GlobalMemberRowWithMenu({ item }: { item: CommBotTreeItemVM }) {
             </span>
             <div className="relative flex h-[22px] shrink-0 items-center justify-end">
               {timeText ? (
-                <span className="gs-comm-row-time shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)] transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
+                <span className="gs-comm-row-time shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)] transition-opacity group-hover:opacity-0">
                   {timeText}
                 </span>
               ) : null}
-              <div className="gs-comm-row-actions pointer-events-none absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-0.5 pl-1.5 group-hover:pointer-events-auto group-focus-within:pointer-events-auto">
+              <div className="gs-comm-row-actions pointer-events-none absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-0.5 pl-1.5 group-hover:pointer-events-auto">
                 <button
                   type="button"
                   data-testid={`comm-member-more-${member.memberId}`}
@@ -672,7 +672,7 @@ export function GlobalCommCol2Panel({
                     className={`inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[5px] border-0 bg-transparent text-[var(--muted-foreground)] transition-opacity hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] ${
                       isExpanded
                         ? "opacity-100"
-                        : "opacity-60 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100 lg:focus-visible:opacity-100"
+                        : "opacity-60 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100"
                     }`}
                   >
                     <StudioIcon

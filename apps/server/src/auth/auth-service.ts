@@ -21,12 +21,16 @@ import {
 } from "@gamestudio/protocol";
 import { ServiceError, parseJson, stringifyJson } from "../services/json-helpers.js";
 import type { ServerConfig } from "../config.js";
+import { getDefaultLocalDiagnosticLogger } from "../diagnostics/index.js";
 import { hashPassword, verifyPassword } from "./password.js";
 import { AuthError, generateOpaqueToken, hashToken } from "./tokens.js";
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{2,64}$/;
 
 export const LOCAL_DESKTOP_AUTO_USER_AGENT = "GameStudioDesktop/local-auto-auth";
+export const LOCAL_DESKTOP_PROBE_USER_AGENT = "GameStudioDesktop/local-auto-auth-probe";
+export const DEFAULT_LOCAL_DESKTOP_MAX_RETAINED = 20;
+export type LocalDesktopClientKind = "desktop_interactive" | "probe_or_cli";
 export type AuthSessionKind = "local_desktop_auto" | "standard";
 
 const AVATAR_MIME_TO_EXT: Readonly<Record<UserAvatarMimeType, string>> = {
@@ -545,7 +549,8 @@ export class AuthService {
 
     const accessMap = this.listProjectAccessByUserIds([row.id]);
     const sessionKind: AuthSessionKind =
-      row.user_agent === LOCAL_DESKTOP_AUTO_USER_AGENT
+      row.user_agent === LOCAL_DESKTOP_AUTO_USER_AGENT ||
+      row.user_agent === LOCAL_DESKTOP_PROBE_USER_AGENT
         ? "local_desktop_auto"
         : "standard";
     return {
@@ -619,12 +624,14 @@ export class AuthService {
   }
 
   /**
-   * 为本机受信任 Electron 桌面端签发所有者标准会话。
-   * 仅修剪该用户下旧的 LOCAL_DESKTOP_AUTO_USER_AGENT 会话，保留最近 maxRetained 条，
-   * 绝不影响手机、普通浏览器、配对设备或任何其他 user_agent 会话。
+   * 为本机受信任桌面客户端或本机 CLI/探针签发所有者标准会话。
+   * 区分交互桌面会话与临时探针/CLI 会话，先清理已过期记录，再按各自上限修剪，
+   * 绝不因多窗口、探针或 CLI 握手把活跃运行中的桌面端会话踢下线，
+   * 也绝不影响手机、普通浏览器、配对设备或任何其他 user_agent 会话。
    */
   createLocalDesktopSession(options?: {
     maxRetained?: number;
+    clientKind?: LocalDesktopClientKind;
   }): { sessionToken: string; tokenHash: string; expiresAt: number; user: AuthUser } {
     const owner = this.resolvePrimaryLocalOwner();
     if (!owner) {
@@ -634,30 +641,53 @@ export class AuthService {
         "LOCAL_OWNER_NOT_FOUND",
       );
     }
-    const maxRetained = Math.max(1, Math.floor(options?.maxRetained ?? 3));
+    const clientKind: LocalDesktopClientKind =
+      options?.clientKind === "probe_or_cli" ? "probe_or_cli" : "desktop_interactive";
+    const targetUa =
+      clientKind === "probe_or_cli"
+        ? LOCAL_DESKTOP_PROBE_USER_AGENT
+        : LOCAL_DESKTOP_AUTO_USER_AGENT;
+    const defaultCap =
+      clientKind === "probe_or_cli" ? 10 : DEFAULT_LOCAL_DESKTOP_MAX_RETAINED;
+    const maxRetained = Math.max(1, Math.floor(options?.maxRetained ?? defaultCap));
+    const now = Date.now();
     const created = this.db.transaction(() => {
-      const issued = this.createSessionForUser(owner.id, LOCAL_DESKTOP_AUTO_USER_AGENT);
       this.db
         .prepare(
           `DELETE FROM sessions
            WHERE user_id = ?
              AND user_agent = ?
+             AND expires_at <= ?`,
+        )
+        .run(owner.id, targetUa, now);
+      const issued = this.createSessionForUser(owner.id, targetUa);
+      this.db
+        .prepare(
+          `DELETE FROM sessions
+           WHERE user_id = ?
+             AND user_agent = ?
+             AND expires_at > ?
              AND id NOT IN (
                SELECT id FROM sessions
-               WHERE user_id = ? AND user_agent = ?
+               WHERE user_id = ? AND user_agent = ? AND expires_at > ?
                ORDER BY created_at DESC, rowid DESC
                LIMIT ?
              )`,
         )
-        .run(
-          owner.id,
-          LOCAL_DESKTOP_AUTO_USER_AGENT,
-          owner.id,
-          LOCAL_DESKTOP_AUTO_USER_AGENT,
-          maxRetained,
-        );
+        .run(owner.id, targetUa, now, owner.id, targetUa, now, maxRetained);
       return issued;
     })();
+    getDefaultLocalDiagnosticLogger().logInfo({
+      domain: "system",
+      event: "auth.local_desktop_issued",
+      message: "Issued local desktop session",
+      payload: {
+        userId: owner.id,
+        clientKind,
+        maxRetained,
+        expiresAt: created.expiresAt,
+      },
+    });
     return {
       ...created,
       user: owner,

@@ -1138,22 +1138,38 @@ describe("[r6-track3-chat-brief-sessions-menu]", () => {
         </RightDockActionsContext.Provider>,
       );
 
+      // Item 128 Track 2: SupervisorReportView no longer injects bottom SupervisorBriefCard
       const header = screen.getByTestId("supervisor-report-header");
       expect(within(header).queryByTestId("supervisor-brief-card")).toBeNull();
       expect(header.querySelector(".gs-v2-digest-bar")).toBeNull();
+      expect(screen.queryByTestId("supervisor-brief-card")).toBeNull();
 
-      const briefCard = screen.getByTestId("supervisor-brief-card");
+      // Standalone SupervisorBriefCard keeps inline placement & RightDock hyperlink behavior
+      const activeStandalone = render(
+        <RightDockActionsContext.Provider value={dockActions}>
+          <SupervisorBriefCard
+            projectId={PROJECT_A.id}
+            directorMember={DIRECTOR}
+            initialDigest={ACTIVE_DIGEST}
+            needsYouItems={[]}
+            todaySpendUsd={null}
+            defaultCollapsed
+          />
+        </RightDockActionsContext.Provider>,
+      );
+      const briefCard = within(activeStandalone.container).getByTestId("supervisor-brief-card");
       expect(briefCard).toHaveAttribute("data-brief-placement", "inline-message");
       expect(briefCard.querySelector("[data-chat-stream-avatar='true']")).toHaveClass("gs-chat-stream-avatar");
       expect(briefCard.querySelector("[data-chat-sender-name]")).toHaveTextContent("星领");
 
       // Expand and verify RightDock hyperlink works
-      fireEvent.click(screen.getByTestId("supervisor-brief-toggle"));
-      fireEvent.click(screen.getByRole("button", { name: /WI-101 战斗手感调优/ }));
+      fireEvent.click(within(activeStandalone.container).getByTestId("supervisor-brief-toggle"));
+      fireEvent.click(within(activeStandalone.container).getByRole("button", { name: /WI-101 战斗手感调优/ }));
       expect(openRightDockPane).toHaveBeenCalledWith({
         kind: "work_item",
         payload: { projectId: PROJECT_A.id, itemId: "wi-101" },
       });
+      activeStandalone.unmount();
 
       // Standalone card with quiet digest returns null
       const emptyStandalone = render(

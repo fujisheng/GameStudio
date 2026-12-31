@@ -102,6 +102,9 @@ import {
 } from "../../services/dispatch-attachment-service.js";
 import { recordExecutionEvent } from "../../services/execution-trace-service.js";
 import { ServiceError } from "../../services/json-helpers.js";
+import { logRuntimeEvent } from "../../lib/runtime-log.js";
+import { getDefaultLocalDiagnosticLogger } from "../../diagnostics/index.js";
+import { buildWorkerToolsForSession } from "../mcp-gateway/tool-schemas.js";
 import { resolveProjectWorkspaceRoot } from "../../services/project-knowledge-service.js";
 import {
   resolveLedgerFileCandidates,
@@ -209,6 +212,7 @@ import {
   type DiscoveredProviderInfo,
   type DriverSessionHandle,
   type DriverUpdateEvent,
+  type DriverUsageMetrics,
   type PromptImageInput,
   type RuntimeStatus,
   type WorkerRuntimeEnvSpec,
@@ -284,6 +288,189 @@ import type {
 
 const DEFAULT_STOP_SESSION_TIMEOUT_MS = 5_000;
 const MAX_REVIEW_GRACE_SESSIONS = 16;
+
+function readNonNegativeInt(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.round(num);
+}
+
+function readNonNegativeNum(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return num;
+}
+
+function refreshMissionUsageTotalsBestEffort(
+  db: Database.Database,
+  missionId: string,
+): void {
+  try {
+    const coordRow = db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN total_tokens > 0 THEN total_tokens ELSE input_tokens + output_tokens END), 0) AS coord_tokens,
+           COALESCE(SUM(cached_input_tokens), 0) AS coord_cached_tokens,
+           COALESCE(SUM(estimated_cost_usd), 0) AS coord_cost_usd
+         FROM bot_turns
+         WHERE mission_id = ?
+           AND status NOT IN ('held', 'canceled')`,
+      )
+      .get(missionId) as {
+      coord_tokens: number;
+      coord_cached_tokens: number;
+      coord_cost_usd: number;
+    } | undefined;
+    if (!coordRow) return;
+
+    const ticketUsageRows = db
+      .prepare(
+        `SELECT owj.input_tokens AS job_input_tokens,
+                owj.cached_tokens AS job_cached_tokens,
+                owj.output_tokens AS job_output_tokens,
+                owj.cost_usd AS job_cost_usd
+         FROM scheduling_tickets st
+         LEFT JOIN orca_worker_jobs owj ON owj.id = st.id
+         WHERE st.mission_id = ?`,
+      )
+      .all(missionId) as Array<{
+      job_input_tokens: number | null;
+      job_cached_tokens: number | null;
+      job_output_tokens: number | null;
+      job_cost_usd: number | null;
+    }>;
+
+    let workerTokens = 0;
+    let workerCachedTokens = 0;
+    let workerCostUsd = 0;
+    for (const row of ticketUsageRows) {
+      workerTokens +=
+        readNonNegativeInt(row.job_input_tokens) +
+        readNonNegativeInt(row.job_cached_tokens) +
+        readNonNegativeInt(row.job_output_tokens);
+      workerCachedTokens += readNonNegativeInt(row.job_cached_tokens);
+      workerCostUsd += readNonNegativeNum(row.job_cost_usd);
+    }
+
+    const totalCoordTokens = readNonNegativeInt(coordRow.coord_tokens);
+    const totalCachedTokens = readNonNegativeInt(coordRow.coord_cached_tokens) + workerCachedTokens;
+    const totalCostUsd = Number(
+      (readNonNegativeNum(coordRow.coord_cost_usd) + workerCostUsd).toFixed(6),
+    );
+    db.prepare(
+      `UPDATE supervisor_missions
+       SET total_coord_tokens = ?,
+           total_worker_tokens = ?,
+           total_cached_tokens = ?,
+           total_cost_usd = ?,
+           updated_at = ?
+       WHERE id = ?`,
+    ).run(totalCoordTokens, workerTokens, totalCachedTokens, totalCostUsd, Date.now(), missionId);
+  } catch {
+    // 兼容精简测试 schema 或未创建 supervisor_missions 的情况
+  }
+}
+
+export function recordWorkerTurnUsage(
+  host: Pick<OrchestratorHost, "deps">,
+  ticket: Pick<SchedulingTicket, "id" | "projectId" | "missionId"> & {
+    itemId?: string | null;
+  },
+  usage: DriverUsageMetrics | null,
+  source: string,
+): void {
+  const inputTokens = readNonNegativeInt(usage?.inputTokens);
+  const cachedInputTokens = readNonNegativeInt(usage?.cachedInputTokens);
+  const outputTokens = readNonNegativeInt(usage?.outputTokens);
+  const costUsd = readNonNegativeNum(usage?.costUsd);
+  const hasRealUsage =
+    Boolean(usage) && (inputTokens + cachedInputTokens + outputTokens > 0 || costUsd > 0);
+  const now = Date.now();
+
+  if (hasRealUsage && usage) {
+    try {
+      host.deps.db
+        .prepare(
+          `UPDATE orca_worker_jobs
+           SET input_tokens = COALESCE(input_tokens, 0) + ?,
+               cached_tokens = COALESCE(cached_tokens, 0) + ?,
+               output_tokens = COALESCE(output_tokens, 0) + ?,
+               cost_usd = COALESCE(cost_usd, 0) + ?,
+               updated_at = ?
+           WHERE id = ? AND project_id = ?`,
+        )
+        .run(
+          inputTokens,
+          cachedInputTokens,
+          outputTokens,
+          costUsd,
+          now,
+          ticket.id,
+          ticket.projectId,
+        );
+    } catch {
+      // 忽略精简 schema 缺列情况
+    }
+    if (ticket.missionId) {
+      refreshMissionUsageTotalsBestEffort(host.deps.db, ticket.missionId);
+    }
+    logRuntimeEvent("info", "worker.usage", "usage_recorded", {
+      projectId: ticket.projectId,
+      workItemId: ticket.itemId ?? null,
+      ticketId: ticket.id,
+      missionId: ticket.missionId ?? null,
+      source,
+      inputTokens,
+      cachedInputTokens,
+      outputTokens,
+      costUsd,
+      usageSource: usage.usageSource,
+      usageReported: true,
+      layer: "worker",
+    });
+    return;
+  }
+
+  try {
+    const row = host.deps.db
+      .prepare(
+        "SELECT latest_report_json FROM scheduling_tickets WHERE id = ? AND project_id = ? LIMIT 1",
+      )
+      .get(ticket.id, ticket.projectId) as { latest_report_json?: string | null } | undefined;
+    if (row) {
+      const existing = parseJsonObjectSafe(row.latest_report_json ?? null);
+      // 仅在尚未记录过真实用量时标注 acp_unreported，避免覆盖先前回合的真实上报
+      if (existing.usageReported !== true) {
+        const nextReport = {
+          ...existing,
+          usageReported: false,
+          usageSource: "acp_unreported",
+        };
+        host.deps.db
+          .prepare(
+            "UPDATE scheduling_tickets SET latest_report_json = ?, updated_at = ? WHERE id = ? AND project_id = ?",
+          )
+          .run(JSON.stringify(nextReport), now, ticket.id, ticket.projectId);
+      }
+    }
+  } catch {
+    // 忽略精简 schema 异常
+  }
+  logRuntimeEvent("info", "worker.usage", "usage_unreported", {
+    projectId: ticket.projectId,
+    workItemId: ticket.itemId ?? null,
+    ticketId: ticket.id,
+    missionId: ticket.missionId ?? null,
+    source,
+    inputTokens: 0,
+    cachedInputTokens: 0,
+    outputTokens: 0,
+    costUsd: 0,
+    usageReported: false,
+    usageSource: "acp_unreported",
+    layer: "worker",
+  });
+}
 
 export interface ReviewGraceSessionEntry {
   ticketId: string;
@@ -1370,7 +1557,7 @@ export async function handleLaunchAssignmentEffect(
         } else {
           const requestedWsMode =
             preflight.estimatedWorkspaceMode === "shared_readonly"
-              ? "sparse_worktree"
+              ? "full_worktree"
               : preflight.estimatedWorkspaceMode;
           host.telemetryTracker.transitionPhase(ticket.id, "preparing_workspace", {
             projectId: ticket.projectId,
@@ -1398,7 +1585,7 @@ export async function handleLaunchAssignmentEffect(
             slug: ticket.title,
             fullCheckoutReason:
               requestedWsMode === "full_worktree"
-                ? ticket.fullCheckoutReason || "user_explicit"
+                ? ticket.fullCheckoutReason || "default_full_worktree"
                 : null,
             userAuthorizedWrite: preflight.estimatedAccessMode !== "readonly",
             readOnlySandboxLevel: preflight.readOnlySandboxLevel,
@@ -1857,6 +2044,43 @@ export async function handleLaunchAssignmentEffect(
 
     const workerPluginServers =
       host.mcpGateway.listAvailablePluginMcpServersForRole("worker");
+    const injectedWorkerToolNames = buildWorkerToolsForSession(host.engine, {
+      token: workerToken,
+      role: "worker",
+      projectId: refreshedTicket.projectId,
+      ticketId: refreshedTicket.id,
+      assignmentId: assignment.id,
+      allowedWorkspaceRoot: workerCwd,
+      createdAt: Date.now(),
+    }).map((t) => t.name);
+    getDefaultLocalDiagnosticLogger().logInfo({
+      domain: "worker",
+      event: "worker.dispatched",
+      projectId: refreshedTicket.projectId,
+      workItemId: refreshedTicket.itemId ?? undefined,
+      ticketId: refreshedTicket.id,
+      payload: {
+        assignmentId: assignment.id,
+        attemptNo: assignment.attemptNo,
+        providerId: refreshedTicket.providerId,
+        modelId: refreshedTicket.modelId ?? null,
+        workspaceMode: activeLease?.mode ?? preflight.estimatedWorkspaceMode,
+        accessMode: effectiveAccessMode,
+      },
+    });
+    getDefaultLocalDiagnosticLogger().logDebug({
+      domain: "worker",
+      event: "worker.tools_injected",
+      projectId: refreshedTicket.projectId,
+      workItemId: refreshedTicket.itemId ?? undefined,
+      ticketId: refreshedTicket.id,
+      payload: {
+        tools: injectedWorkerToolNames,
+        pluginMcpServers: workerPluginServers.map(
+          (s) => `${s.pluginId}/${s.serverName}`,
+        ),
+      },
+    });
     const finalWorkerPrompt = appendPluginMcpPromptHints(
       workerPrompt,
       "worker",
@@ -1933,6 +2157,7 @@ export async function handleLaunchAssignmentEffect(
           modelId: refreshedTicket.modelId ?? null,
           text: graceRes.text,
           stopReason: graceRes.stopReason,
+          usage: graceRes.usage ?? null,
         };
       } catch {
         if (host.state.closed || staleLaunchAborted) {
@@ -2096,6 +2321,42 @@ export async function handleLaunchAssignmentEffect(
       },
       onUpdate: (ev) => {
         const tracked = host.state.activityTracker.onEvent(ticket.id, ev);
+        const rawRec =
+          ev.raw && typeof ev.raw === "object" && !Array.isArray(ev.raw)
+            ? (ev.raw as Record<string, unknown>)
+            : null;
+        const rawStatus =
+          typeof rawRec?.status === "string" ? rawRec.status.toLowerCase() : "";
+        if (
+          ev.type === "tool_call_update" &&
+          (rawStatus === "completed" || rawStatus === "failed")
+        ) {
+          const toolTitle =
+            typeof rawRec?.title === "string" && rawRec.title.trim()
+              ? rawRec.title.trim()
+              : typeof ev.text === "string" && ev.text.trim()
+                ? ev.text.trim().slice(0, 120)
+                : "acp_tool";
+          const toolKind =
+            typeof rawRec?.kind === "string" && rawRec.kind.trim()
+              ? rawRec.kind.trim()
+              : null;
+          getDefaultLocalDiagnosticLogger().log(
+            rawStatus === "failed" ? "warn" : "debug",
+            {
+              domain: "worker",
+              event: "worker.tool_call",
+              projectId: ticket.projectId,
+              workItemId: refreshedTicket.itemId ?? undefined,
+              ticketId: ticket.id,
+              payload: {
+                toolName: toolTitle,
+                toolKind,
+                status: rawStatus === "failed" ? "error" : "ok",
+              },
+            },
+          );
+        }
         host.workerStreams.onAcpEvent(
           ticket.projectId,
           ticket.id,
@@ -2291,6 +2552,14 @@ export async function handleLaunchAssignmentEffect(
         )
         .run(handle.modelId.trim(), Date.now(), ticket.id);
     }
+    logRuntimeEvent("info", "worker.runner", "ticket_dispatched", {
+      projectId: refreshedTicket.projectId,
+      ticketId: ticket.id,
+      sessionId: effectiveSessionId || null,
+      providerId: handle.providerId ?? null,
+      modelId: handle.modelId ?? null,
+    });
+    recordWorkerTurnUsage(host, refreshedTicket, handle.usage ?? null, "start_or_grace");
 
     const currentAfterTurn = host.engine.getTicket(ticket.id);
     if (
@@ -2328,13 +2597,14 @@ export async function handleLaunchAssignmentEffect(
       let followUpErr: unknown = null;
       try {
         const liveOutputLanguage = host.readSettingsSnapshot().outputLanguage;
-        await host.driver.sendPrompt(
+        const reminderRes = await host.driver.sendPrompt(
           effectiveSessionId,
           [
             "注意：你已结束本轮输出但未调用收尾 MCP 工具。请立即提交更改并调用 `worker_request_merge`（隔离分支）或 `worker_report(state='ready'|'failed', summary=...)`。",
             buildOutputLanguageReminder(liveOutputLanguage),
           ].join("\n"),
         );
+        recordWorkerTurnUsage(host, refreshedTicket, reminderRes?.usage ?? null, "silent_exit_reminder");
       } catch (err) {
         followUpErr = err;
       }
@@ -2717,6 +2987,7 @@ export async function handleDeliverInputEffect(
     if (promptRes?.stopReason === "skipped") {
       return;
     }
+    recordWorkerTurnUsage(host, ticket, promptRes?.usage ?? null, "deliver_input");
     if (host.state.closed) {
       if (dispatched) {
         host.engine.markInputsUndelivered(ticketId, inputIds);
@@ -3016,6 +3287,7 @@ export async function handleDeliverInputEffect(
               host.state.activityTracker.get(ticketId),
               { settleRunningToolsAs: "completed" },
             );
+            recordWorkerTurnUsage(host, latest, retryPromptRes?.usage ?? null, "deliver_input_retry");
             host.projectTicketState(ticketId);
             return;
           } catch {
@@ -3303,6 +3575,16 @@ export async function handleWorkerFailure(
   host.slots.release(ticketId);
 
   const ticket = host.engine.getTicket(ticketId);
+  getDefaultLocalDiagnosticLogger().logError({
+    domain: "worker",
+    event: "worker.failed",
+    projectId: ticket?.projectId,
+    workItemId: ticket?.itemId ?? undefined,
+    ticketId,
+    error: rawErr,
+    message: rawErr instanceof Error ? rawErr.message : String(rawErr),
+    payload: { assignmentId: assignmentId ?? null },
+  });
   if (!ticket || host.isTicketImmuneToFailure(ticket, assignmentId)) {
     if (ticket) {
       const settleAs =
