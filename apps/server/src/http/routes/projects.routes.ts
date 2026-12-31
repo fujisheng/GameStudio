@@ -23,6 +23,7 @@ import {
 } from "@gamestudio/protocol";
 import { ServiceError, assertFound } from "../../services/json-helpers.js";
 import { scanLocalProject } from "../../services/local-skill-scanner.js";
+import { generateSafeProjectSlug } from "../../services/project-bootstrap-service.js";
 import {
   applyProjectStandardization as applyWorkspaceStandardization,
   auditProjectStructure,
@@ -123,24 +124,8 @@ function buildUniqueGameSlug(
   genre: StarterGameGenre,
   exists: (slug: string) => boolean,
 ): string {
-  const ascii = rawName
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 32);
-  const genrePrefix = genre.replace(/_/g, "-");
-  const base = ascii || genrePrefix;
-  if (!exists(base)) {
-    return base;
-  }
-  for (let i = 0; i < 6; i += 1) {
-    const suffix = crypto.randomBytes(2).toString("hex");
-    const candidate = `${base}-${suffix}`;
-    if (!exists(candidate)) {
-      return candidate;
-    }
-  }
-  return `${base}-${Date.now().toString(36).slice(-5)}`;
+  const seed = rawName.trim() || genre.replace(/_/g, "-");
+  return generateSafeProjectSlug(seed, exists);
 }
 
 function deriveFriendlyGameName(

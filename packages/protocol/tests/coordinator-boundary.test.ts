@@ -151,4 +151,39 @@ describe("@gamestudio/protocol coordinator role boundary", () => {
       expect(res.allowed).toBe(false);
     }
   });
+
+  it("allows product/UI interaction arrow chains without false-positive topology violations", () => {
+    const allowedUiChains = [
+      "桌面端交互：左键翻格；右键三态循环（空白 → 插旗 → 问号 → 空白）",
+      "Web 界面切换：主菜单 → 关卡选择 → 局内 → 结算",
+      "移动端操作流：单击揭示 → 长按标旗 → 双击和弦",
+      "客户端操作流程：选关 → 挑战 → 结算 → 返回大厅",
+    ];
+    for (const text of allowedUiChains) {
+      const res = auditCoordinatorBoundary({
+        channel: "org_send",
+        text,
+      });
+      expect(res.allowed, `Expected UI chain allowed: ${text}`).toBe(true);
+      expect(res.violations).toEqual([]);
+    }
+  });
+
+  it("still blocks genuine multi-hop architecture/infrastructure topology chains", () => {
+    const blockedChains = [
+      "通过 客户端 -> Relay 中转服务器 -> 本地控制面 转发消息",
+      "Web前端 -> Relay 网关 -> 本地 Agent 建立双向通道",
+      "数据流：服务端 → Redis → 数据库 → Worker",
+    ];
+    for (const text of blockedChains) {
+      const res = auditCoordinatorBoundary({
+        channel: "coord_reply",
+        text,
+      });
+      expect(res.allowed, `Expected topology blocked: ${text}`).toBe(false);
+      expect(res.violations.map((v) => v.code)).toContain(
+        "topology_or_architecture_diagram",
+      );
+    }
+  });
 });

@@ -233,7 +233,8 @@ const VIDEO_AUDIO_EXT_RE = /\.(mp4|webm|mov|wav|mp3|ogg)$/i;
 const RAW_PROMPT_LINE_RE =
   /^\s*(?:MANDATE_RAW::|system_dispatch(?:_v\d+)?\s*:|ROLE=|TASK=|CONSTRAINTS=|OUTPUT_FORMAT=)/i;
 
-const PROMPT_HEADER_TAG_RE = /【(?:制作人原话|制作人补充原话|总控调度理解|总控调度备注|系统指令)】\s*/g;
+const PROMPT_HEADER_TAG_RE =
+  /(?:【(?:制作人原话|制作人补充原话|总控调度理解|总控调度备注|系统指令)】|\[探索方案\s+[^\]]*展开工单[^\]]*\])\s*/g;
 
 const ROOT_CANONICAL_DOC_FILES = new Set([
   "readme.md",
@@ -623,18 +624,25 @@ function resolveDisciplineLabel(input: {
   }
 }
 
-function formatStatusLabelShort(status: string): string {
+export function formatStatusLabelShort(status: string): string {
   const s = status.trim().toLowerCase();
   if (s === "ready") return "已就绪";
+  if (s === "expanded") return "已展开";
+  if (s === "planned" || s === "backlog" || s === "todo") return "计划中";
   if (s === "done" || s === "merged" || s === "passed" || s === "pass" || s === "saved") {
     return "已完成";
   }
   if (s === "conditional_pass") return "有条件通过";
   if (s === "fail" || s === "failed" || s === "blocked") return "未通过";
   if (s === "in_progress" || s === "running" || s === "starting") return "进行中";
-  if (s === "reviewing" || s === "ready_to_merge" || s === "merging") return "待审阅";
+  if (s === "in_review" || s === "reviewing" || s === "ready_to_merge" || s === "merging") {
+    return "待审阅";
+  }
   if (s === "needs_you") return "待确认";
-  if (s === "waiting" || s === "waiting_auth_recovery" || s === "queued") return "等待中";
+  if (s === "waiting_deps" || s === "waiting_dependencies") return "等待前置";
+  if (s === "waiting_schedule" || s === "queued") return "排队中";
+  if (s === "waiting_executor") return "等待执行";
+  if (s === "waiting" || s === "waiting_auth_recovery") return "等待中";
   if (s === "canceled" || s === "cancelled" || s === "stopped") return "已取消";
   return status || "待办";
 }
@@ -1236,19 +1244,36 @@ export function buildTaskArtifactViewModel(
 
     const referenceCards: ConsolidatedReferenceCard[] = allArtifacts.map((a) => {
       const metricParts: string[] = [];
-      if (a.discipline) metricParts.push(a.discipline);
+      const pushUniqueMetric = (part: string | null | undefined) => {
+        const clean = (part ?? "").trim();
+        if (!clean) return;
+        if (!metricParts.includes(clean)) {
+          metricParts.push(clean);
+        }
+      };
+      const disc = (a.discipline ?? "").trim();
+      if (disc) pushUniqueMetric(disc);
       if (a.fileStats && a.fileStats.files > 0) {
         const diffPart =
           a.fileStats.additions > 0 || a.fileStats.deletions > 0
             ? ` +${a.fileStats.additions} -${a.fileStats.deletions}`
             : "";
-        metricParts.push(`${a.fileStats.files} 文件${diffPart}`);
+        pushUniqueMetric(`${a.fileStats.files} 文件${diffPart}`);
       } else if (a.sourceEntityType === "knowledge_doc") {
-        metricParts.push(basenameOfPath(a.sourceEntityId));
+        pushUniqueMetric(basenameOfPath(a.sourceEntityId));
       } else if (a.sourceEntityType === "media") {
-        metricParts.push(a.subtitle || "视觉资产");
+        pushUniqueMetric(a.subtitle || "视觉资产");
       } else if (a.subtitle) {
-        metricParts.push(a.subtitle.slice(0, 48));
+        const rawSub = a.subtitle.trim().slice(0, 48);
+        if (disc && rawSub === disc) {
+          // skip duplicate role label
+        } else if (disc && rawSub.startsWith(`${disc} · `)) {
+          pushUniqueMetric(rawSub.slice(disc.length + 3));
+        } else {
+          for (const seg of rawSub.split(/\s*·\s*/)) {
+            pushUniqueMetric(seg);
+          }
+        }
       }
       return {
         artifactId: a.id,

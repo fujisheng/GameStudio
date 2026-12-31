@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type http from "node:http";
+import type { ProjectEngineType } from "@gamestudio/protocol";
 import type { SessionRole } from "./runtime-driver.js";
 import {
   AGENT_CLI_FORBIDDEN_ROLES,
@@ -145,11 +146,27 @@ export class SchedulingMcpGateway implements McpGatewayTransportHost {
     return provider.allowedRoles.has(role);
   }
 
-  listAvailableAgentCliForRole(role: SessionRole): PluginAgentCliProvider[] {
+  private matchesProjectEngine(
+    engineTypes: ReadonlyArray<ProjectEngineType> | undefined,
+    ctx?: { projectId?: string; engineType?: ProjectEngineType | null },
+  ): boolean {
+    if (!engineTypes || engineTypes.length === 0) return true;
+    const effectiveEngine =
+      ctx?.engineType ??
+      (ctx?.projectId ? (this.deps.resolveProjectEngineType?.(ctx.projectId) ?? null) : null);
+    if (!effectiveEngine) return true;
+    return engineTypes.includes(effectiveEngine);
+  }
+
+  listAvailableAgentCliForRole(
+    role: SessionRole,
+    ctx?: { projectId?: string; engineType?: ProjectEngineType | null },
+  ): PluginAgentCliProvider[] {
     if (AGENT_CLI_FORBIDDEN_ROLES.has(role)) return [];
     const out: PluginAgentCliProvider[] = [];
     for (const provider of this.agentCliProviders.values()) {
       if (!this.isAgentCliAllowedForRole(provider, role)) continue;
+      if (!this.matchesProjectEngine(provider.engineTypes, ctx)) continue;
       if (!provider.isEnabled()) continue;
       out.push(provider);
     }
@@ -170,13 +187,21 @@ export class SchedulingMcpGateway implements McpGatewayTransportHost {
   buildAgentCliSessionInjection(
     role: SessionRole,
     token: string,
-    ctx: { projectId: string; ticketId?: string; assignmentId?: string },
+    ctx: {
+      projectId: string;
+      engineType?: ProjectEngineType | null;
+      ticketId?: string;
+      assignmentId?: string;
+    },
   ): {
     extraEnv: Record<string, string>;
     prependPathDirs: string[];
     promptHints: string[];
   } {
-    const providers = this.listAvailableAgentCliForRole(role);
+    const providers = this.listAvailableAgentCliForRole(role, {
+      projectId: ctx.projectId,
+      engineType: ctx.engineType ?? null,
+    });
     if (providers.length === 0 || this.boundPort === null) {
       return { extraEnv: {}, prependPathDirs: [], promptHints: [] };
     }
@@ -217,6 +242,7 @@ export class SchedulingMcpGateway implements McpGatewayTransportHost {
 
   listAvailablePluginMcpServersForRole(
     role: SessionRole,
+    ctx?: { projectId?: string; engineType?: ProjectEngineType | null },
   ): Array<{
     pluginId: string;
     serverName: string;
@@ -231,6 +257,7 @@ export class SchedulingMcpGateway implements McpGatewayTransportHost {
     }> = [];
     for (const provider of this.pluginMcpProviders.values()) {
       if (!this.isPluginMcpAllowedForRole(provider, role)) continue;
+      if (!this.matchesProjectEngine(provider.engineTypes, ctx)) continue;
       if (!provider.isEnabled()) continue;
       out.push({
         pluginId: provider.pluginId,

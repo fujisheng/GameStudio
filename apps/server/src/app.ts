@@ -1339,6 +1339,165 @@ export async function buildServer(
       },
     );
     memberTemplateServiceRef = memberTemplateService;
+    schedulingOrchestrator.setProjectTeamOrchestrator({
+      listTemplates: ({ projectId, kind, category }) => {
+        const templates = memberTemplateService
+          .listTemplates({
+            ...(projectId ? { projectId } : {}),
+            ...(kind ? { kind } : {}),
+            ...(category ? { category } : {}),
+          })
+          .map((tpl) => ({
+            id: tpl.id,
+            slug: tpl.slug,
+            name: tpl.name,
+            kind: tpl.kind,
+            category: tpl.category,
+            description: tpl.description,
+            defaultTitle: tpl.defaultTitle,
+            behaviorProfile: tpl.behaviorProfile,
+            avatar: tpl.avatar,
+          }));
+        const orgTemplates = memberTemplateService
+          .listOrgTemplates(projectId ? { projectId } : undefined)
+          .map((ot) => ({
+            id: ot.id,
+            slug: ot.slug,
+            name: ot.name,
+            description: ot.description,
+            slots: ot.slots,
+          }));
+        return { templates, orgTemplates };
+      },
+      addProjectMember: (input) => {
+        const tpl = memberTemplateService.getTemplate(
+          input.templateIdOrSlug,
+          input.projectId,
+        );
+        if (!tpl) {
+          throw new Error(`Member template '${input.templateIdOrSlug}' not found`);
+        }
+        const existingMembers = memberTemplateService.listProjectOrgMembers(input.projectId);
+        const targetDisplayName = (input.displayName?.trim() || tpl.name).toLowerCase();
+        const duplicate = existingMembers.find(
+          (m) =>
+            m.enabled &&
+            (m.sourceTemplateId === tpl.id ||
+              (m.displayName ?? "").trim().toLowerCase() === targetDisplayName) &&
+            (input.displayName
+              ? (m.displayName ?? "").trim().toLowerCase() === targetDisplayName
+              : m.sourceTemplateId === tpl.id),
+        );
+        if (duplicate) {
+          return {
+            created: false,
+            alreadyExists: true,
+            member: duplicate,
+          };
+        }
+        const director = existingMembers.find((m) => m.orgRole === "director" && m.enabled);
+        const owner = existingMembers.find((m) => m.orgRole === "owner" && m.enabled);
+        const reportsToMemberId =
+          input.reportsToMemberId ??
+          (input.orgRole === "director" ? owner?.memberId : (director?.memberId ?? owner?.memberId));
+        const created = memberTemplateService.instantiateMemberFromTemplate(input.projectId, {
+          templateIdOrSlug: tpl.id,
+          displayName: input.displayName,
+          title: input.title,
+          orgRole: input.orgRole,
+          reportsToMemberId,
+          avatar: input.avatar,
+        });
+        const updatedMembers = memberTemplateService.listProjectOrgMembers(input.projectId);
+        const activeBotCount = updatedMembers.filter((m) => m.kind === "bot" && m.enabled).length;
+        if (activeBotCount > 1) {
+          orgSettingsService.updateProjectOrgConfig(input.projectId, { orgMode: "team" });
+        }
+        return {
+          created: true,
+          alreadyExists: false,
+          member: created,
+        };
+      },
+      bootstrapTeam: (input) => {
+        const createdMembers: unknown[] = [];
+        const skippedMembers: unknown[] = [];
+        if (input.orgTemplateSlug?.trim()) {
+          const fallbackOwner = input.authorUserId
+            ? input.authorUserId
+            : ((db
+                .prepare("SELECT id FROM users ORDER BY created_at ASC LIMIT 1")
+                .get() as { id: string } | undefined)?.id ?? "");
+          if (!fallbackOwner) {
+            throw new Error("No owner user available to apply org template");
+          }
+          const applied = memberTemplateService.applyOrgTemplate(
+            input.projectId,
+            input.orgTemplateSlug.trim(),
+            { ownerUserId: fallbackOwner },
+          );
+          createdMembers.push(...applied.members);
+        }
+        if (Array.isArray(input.members)) {
+          for (const spec of input.members) {
+            const tpl = memberTemplateService.getTemplate(
+              spec.templateIdOrSlug,
+              input.projectId,
+            );
+            if (!tpl) {
+              skippedMembers.push({
+                templateIdOrSlug: spec.templateIdOrSlug,
+                reason: "template_not_found",
+              });
+              continue;
+            }
+            const existingMembers = memberTemplateService.listProjectOrgMembers(input.projectId);
+            const targetName = (spec.displayName?.trim() || tpl.name).toLowerCase();
+            const duplicate = existingMembers.find(
+              (m) =>
+                m.enabled &&
+                m.sourceTemplateId === tpl.id &&
+                (!spec.displayName || (m.displayName ?? "").trim().toLowerCase() === targetName),
+            );
+            if (duplicate) {
+              skippedMembers.push({
+                templateIdOrSlug: spec.templateIdOrSlug,
+                reason: "already_exists",
+                memberId: duplicate.memberId,
+              });
+              continue;
+            }
+            const director = existingMembers.find((m) => m.orgRole === "director" && m.enabled);
+            const owner = existingMembers.find((m) => m.orgRole === "owner" && m.enabled);
+            const reportsToMemberId =
+              spec.reportsToMemberId ??
+              (spec.orgRole === "director" ? owner?.memberId : (director?.memberId ?? owner?.memberId));
+            const created = memberTemplateService.instantiateMemberFromTemplate(input.projectId, {
+              templateIdOrSlug: tpl.id,
+              displayName: spec.displayName,
+              title: spec.title,
+              orgRole: spec.orgRole,
+              reportsToMemberId,
+              avatar: spec.avatar,
+            });
+            createdMembers.push(created);
+          }
+        }
+        const finalMembers = memberTemplateService.listProjectOrgMembers(input.projectId);
+        const activeBotCount = finalMembers.filter((m) => m.kind === "bot" && m.enabled).length;
+        if (activeBotCount > 1) {
+          orgSettingsService.updateProjectOrgConfig(input.projectId, { orgMode: "team" });
+        }
+        return {
+          ok: true,
+          createdCount: createdMembers.length,
+          skippedCount: skippedMembers.length,
+          createdMembers,
+          skippedMembers,
+          totalMembers: finalMembers.length,
+        };
+      },
+    });
     const memberProfileService = new MemberProfileService(
       db,
       memberIdentityService,
@@ -2061,6 +2220,7 @@ export async function buildServer(
           explorePlanId: ticket.explorePlanId ?? null,
           itemId: ticket.itemId ?? null,
           taskType: ticket.taskType ?? null,
+          ticketStatus: ticket.status ?? null,
           source: hookCtx.source ?? "ticket_accepted",
         });
         ticket.itemId = ensured.id;

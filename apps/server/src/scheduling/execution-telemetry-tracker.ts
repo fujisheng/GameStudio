@@ -53,6 +53,8 @@ export interface ExecutionTelemetryPatch {
   maxAttempts?: number | null;
   /** Must be true when reopening a ticket from a terminal status/phase back to active. */
   allowReopen?: boolean;
+  /** Force emitting a non-tick WS broadcast even when phase/waitingReason/errorCategory are unchanged. */
+  forceBroadcast?: boolean;
 }
 
 export interface ExecutionTelemetryProgressPatch {
@@ -856,14 +858,22 @@ export class ExecutionTelemetryTracker {
       );
       sanitized = buildFallbackTelemetry(phase, nowMs, ticketId);
     }
+    const unchangedCoreState =
+      Boolean(prev) &&
+      prev!.phase === sanitized.phase &&
+      (prev!.waitingReason ?? null) === (sanitized.waitingReason ?? null) &&
+      (prev!.errorCategory ?? null) === (sanitized.errorCategory ?? null) &&
+      !patch.forceBroadcast;
     this.entries.set(ticketId, sanitized);
-    this.persistToDb(ticketId, sanitized, Boolean(patch.allowReopen));
-    this.emitWs(ticketId, sanitized, false, {
-      projectId: patch.projectId,
-      assignmentId: patch.assignmentId,
-      workItemId: patch.workItemId,
-      missionId: patch.missionId,
-    });
+    if (!unchangedCoreState) {
+      this.persistToDb(ticketId, sanitized, Boolean(patch.allowReopen));
+      this.emitWs(ticketId, sanitized, false, {
+        projectId: patch.projectId,
+        assignmentId: patch.assignmentId,
+        workItemId: patch.workItemId,
+        missionId: patch.missionId,
+      });
+    }
     return sanitized;
   }
 

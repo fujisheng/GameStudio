@@ -777,7 +777,8 @@ describe("Wave B-2: Unified lineage, separation-of-duties state machine & atomic
     expect(coordTicket.itemId).toBeTruthy();
     expect(coordTicket.initiatorMemberId).toBe(director.memberId);
     const coordWi = svc.getWorkItem(projectId, coordTicket.itemId!)!;
-    expect(coordWi.lifecycleStage).toBe("executing");
+    expect(coordWi.status).toBe("planned");
+    expect(coordWi.lifecycleStage).toBe("planning");
     expect(coordWi.requesterMemberId).toBeTruthy();
 
     // Entry 2: Global coordinator route auto-creates WorkItem with global origin thread/message

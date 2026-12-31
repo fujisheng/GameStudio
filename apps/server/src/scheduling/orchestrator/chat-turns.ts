@@ -1,6 +1,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  createTraceId,
+  runWithDiagContext,
+} from "../../diagnostics/index.js";
 import type Database from "better-sqlite3";
 import {
   COORDINATOR_ROLE_BOUNDARY_RULES,
@@ -484,7 +488,7 @@ export async function handleRouteGlobalTurnEffect(
           "当前跨项目活动工单摘要：",
           activeTicketSummary,
           "",
-          `OpenCode \`execute\` 请直接调用 \`tools.${mcpNs}.<tool>\`（无需 \`tools.search\`）：常用 \`global_coord_route\`（可带 \`replyText\` 一步回复；存在前置等待或发版汇聚需求时必须在 \`dependsOn\` / \`dependsOnKeys\` / \`dependencySpec.barrier='snapshot_active'\` 中声明，或用 \`kind: 'update_deps'\` 调整依赖）、\`global_coord_create_project\`、\`global_coord_read_history\`、\`global_coord_update_project_status\`、\`global_coord_get_studio_health\`、\`global_coord_list_capabilities\`、\`global_coord_get_ticket_report\`、\`global_coord_retry_ticket\`、\`global_coord_request_status\`、\`global_coord_ask_user\`、\`global_coord_reply\`；调用回复/确认工具后请立即结束回合。若制作人承接前文要求创建项目或推进既有诉求，优先复用当前会话上下文或调用 \`global_coord_read_history\` 提取既有项目名称/定位/引擎后直接调用 \`global_coord_create_project\` / \`global_coord_route\` 执行。严禁盲猜项目或在正文产出技术方案/竞品分析/复刻方案（即使工具异常也严禁直接输出方案长文）。系统会自动锚定制作人原话逐字原文并拦截 \`verbatim_tampered\` / \`contradictory_negation\` 偏差。`,
+          `OpenCode \`execute\` 请直接调用 \`tools.${mcpNs}.<tool>\`（无需 \`tools.search\`）：常用 \`global_coord_route\`（可带 \`replyText\` 一步回复；存在前置等待或发版汇聚需求时必须在 \`dependsOn\` / \`dependsOnKeys\` / \`dependencySpec.barrier='snapshot_active'\` 中声明，或用 \`kind: 'update_deps'\` 调整依赖）、\`global_coord_create_project\`、\`global_coord_list_member_templates\`、\`global_coord_add_project_member\`、\`global_coord_bootstrap_team\`、\`global_coord_read_history\`、\`global_coord_update_project_status\`、\`global_coord_get_studio_health\`、\`global_coord_list_capabilities\`、\`global_coord_get_ticket_report\`、\`global_coord_retry_ticket\`、\`global_coord_request_status\`、\`global_coord_ask_user\`、\`global_coord_reply\`；调用回复/确认工具后请立即结束回合。面向制作人的回复须使用自然中文，严禁裸露 \`global_coord_*\`、\`engineType\`、\`messageId\`、\`triggerId\`、\`waiting_deps\` 等内部工程词。若制作人承接前文要求创建项目或推进既有诉求，优先复用当前会话上下文或调用 \`global_coord_read_history\` 提取既有项目名称/定位/引擎后直接调用 \`global_coord_create_project\` / \`global_coord_route\` 执行。严禁盲猜项目或在正文产出技术方案/竞品分析/复刻方案（即使工具异常也严禁直接输出方案长文）。系统会自动锚定制作人原话逐字原文并拦截 \`verbatim_tampered\` / \`contradictory_negation\` 偏差。`,
           "",
           buildOutputLanguageReminder(liveOutputLanguage),
         ]
@@ -563,6 +567,9 @@ export async function handleRouteGlobalTurnEffect(
         `[项目生命周期管理（需 project_manage 权限）]`,
         `- 新建/导入项目：\`await tools.${mcpNs}.global_coord_create_project({ name, idea, engineType?, genre?, artStyle?, localPath?, autoStart?, requireConfirmation?, triggerId })\`（创建托管新项目后可紧接在同一轮调用 \`global_coord_route\` 为其派发首条工单；传入 \`localPath\` 或 \`requireConfirmation: true\` 时会自动弹确认卡）`,
         `- 调整项目状态（非破坏性）：\`await tools.${mcpNs}.global_coord_update_project_status({ projectId, status: "active"|"paused"|"archived", reason? })\``,
+        `- 查询岗位模板与组织模板：\`await tools.${mcpNs}.global_coord_list_member_templates({ projectId?, kind?, category? })\``,
+        `- 为项目幂等添加机器人成员：\`await tools.${mcpNs}.global_coord_add_project_member({ projectId, templateIdOrSlug, displayName?, title?, orgRole?, reportsToMemberId?, avatar? })\``,
+        `- 为项目批量幂等组建团队：\`await tools.${mcpNs}.global_coord_bootstrap_team({ projectId, orgTemplateSlug?, members? })\``,
         `[跨项目调度与工单控制]`,
         `- 派单/并入/改依赖/终止并一步回复：\`await tools.${mcpNs}.global_coord_route({ decisions: [{ kind: "accept"|"attach"|"update_deps"|"stop"|"ignore", triggerId, projectId, title?, mandate?, roleLabel?, taskType?, requiredTags?, difficulty?, localKey?, dependsOn?, dependsOnKeys?, dependencySpec?, addDependsOn?, removeDependsOn?, detachBarrier?, ticketId?, note?, reason? }], replyText? })\`${(() => {
           const custom = host.readSettingsSnapshot().modelPool.customTags.map((t) => `${t.id}(${t.label})`);
@@ -579,18 +586,21 @@ export async function handleRouteGlobalTurnEffect(
         "1. 明确指向已有项目（`@项目` 或语义 100% 明确）：直接使用已预注入账本（未注入时调用 `global_coord_get_project_digest`），一次调用 `global_coord_route` 派单并附带 `replyText` 一步回复（mandate 仅复述制作人诉求、硬约束与「具体技术方案由 Worker 自主设计」）；",
         "2. 要求新建/立项/导入游戏项目（含「帮我创建这个项目 / 按前面聊的建项目 / 现在能创建项目了吗」等承接前文的指令）：必须优先从历史会话上下文或调用 `global_coord_read_history` 提取已提及的项目名称、想法/定位与引擎偏好，并直接调用 `global_coord_create_project` 完成创建（严禁在历史已有项目信息时仍反问让制作人重说或只聊不做）；若需立即展开调研/研发/复刻，紧接着在同轮使用返回的 `projectId` 调用 `global_coord_route(accept)` 派单；仅当历史与本轮均完全未提供项目名称时，才说明缺少名称并引导确认；",
         "3. 查询全局状态/额度/能力/报告或重启/催报工单：先调用对应只读/控制工具取得真实数据，再通过 `global_coord_reply` 如实转呈；",
-        "4. 归属项目不明确且需落在已有项目：严禁盲猜——调用 `global_coord_ask_user(kind='project_disambiguation', options=[...候选项目名, '新建一个独立项目来承接'])`；即使工具调用出错也绝不在正文里擅自输出技术方案或竞品复刻方案。",
+        "4. 归属项目不明确且需落在已有项目：严禁盲猜——调用 `global_coord_ask_user(kind='project_disambiguation', options=[...候选项目名, '新建一个独立项目来承接'])`；即使工具调用出错也绝不在正文里擅自输出技术方案或竞品复刻方案；",
+        "5. 面向制作人输出语言规范：使用自然、简洁的中文表达，严禁裸露 `global_coord_*`、`engineType`、`messageId`、`triggerId`、`waiting_deps`、`serial_shared` 等内部工具名、字段键或状态枚举。",
       ]
         .filter(Boolean)
         .join("\n"),
     };
   };
 
+  const globalTraceId = createTraceId();
   const globalCoordToken = host.mcpGateway.issueToken({
     role: "global_coordinator",
     projectId: STUDIO_GLOBAL_COORD_KEY,
     allowedProjectIds: allowedSet,
     authorUserId: payload.authorUserId ?? null,
+    traceId: globalTraceId,
     ...(payload.canManageProjects !== undefined
       ? { canManageProjects: payload.canManageProjects }
       : {}),
@@ -616,6 +626,9 @@ export async function handleRouteGlobalTurnEffect(
   const primaryDispatcherAgent = effectiveDispatcherAgent;
   let retriedAfterToolError = false;
 
+  return await runWithDiagContext(
+    { traceId: globalTraceId, projectId: STUDIO_GLOBAL_COORD_KEY },
+    async () => {
   try {
     for (let coordHop = 0; coordHop <= DEFAULT_MAX_HANDOFF_HOPS; coordHop++) {
       const effectiveCheckModel = await host.resolveEffectiveModelId(
@@ -1156,6 +1169,8 @@ export async function handleRouteGlobalTurnEffect(
       host.deps.onBroadcastStudioDispatchUpdated?.(payload.targetProjectIds ?? []);
     }
   }
+    },
+  );
 }
 
 export async function handleRouteTurnEffect(
@@ -1383,9 +1398,11 @@ export async function handleRouteTurnEffect(
       .join("\n");
   };
 
+  const coordTraceId = createTraceId();
   const coordToken = host.mcpGateway.issueToken({
     role: "coordinator",
     projectId: payload.projectId,
+    traceId: coordTraceId,
   });
   const mcpHttpUrl = host.mcpGateway.getHttpMcpUrl(coordToken);
 
@@ -1408,6 +1425,9 @@ export async function handleRouteTurnEffect(
   const primaryDispatcherAgent = effectiveDispatcherAgent;
   let retriedAfterToolError = false;
 
+  return await runWithDiagContext(
+    { traceId: coordTraceId, projectId: payload.projectId },
+    async () => {
   try {
     for (let coordHop = 0; coordHop <= DEFAULT_MAX_HANDOFF_HOPS; coordHop++) {
       // Proactive quota & capability check on coordinator subscription pool before launching
@@ -2140,6 +2160,8 @@ export async function handleRouteTurnEffect(
       host.deps.onBroadcastDispatchUpdated?.(payload.projectId);
     }
   }
+    },
+  );
 }
 
 export function resolveEditableExplorePlanId(
@@ -2368,6 +2390,10 @@ export async function handleExploreTurnEffect(
   host.syncProjectThreadState(payload.projectId);
   host.deps.onBroadcastDispatchUpdated?.(payload.projectId);
 
+  const explorerTraceId = createTraceId();
+  return await runWithDiagContext(
+    { traceId: explorerTraceId, projectId: payload.projectId },
+    async () => {
   try {
     const explorerTargetDecision = await host.resolveCapabilityDispatch({
       settings,
@@ -2461,6 +2487,7 @@ export async function handleExploreTurnEffect(
     explorerToken = host.mcpGateway.issueToken({
       role: "explorer",
       projectId: payload.projectId,
+      traceId: explorerTraceId,
     });
     const mcpHttpUrl = host.mcpGateway.getHttpMcpUrl(explorerToken);
     const constraintsExcerpt = readLedgerExcerptReadOnly(projectRoot, "CONSTRAINTS.md", 2500);
@@ -2540,10 +2567,15 @@ export async function handleExploreTurnEffect(
       downgradeNoticeText = expDecision.degradedFrom.reasonSummary;
     }
 
+    const explorerEngineType =
+      host.deps.projectService.getProjectById(payload.projectId)?.engineType ?? null;
     const explorerInitialPrompt = appendPluginMcpPromptHints(
       initialPrompt,
       "explorer",
-      host.mcpGateway.listAvailablePluginMcpServersForRole("explorer"),
+      host.mcpGateway.listAvailablePluginMcpServersForRole("explorer", {
+        projectId: payload.projectId,
+        engineType: explorerEngineType,
+      }),
     );
     let handle: { sessionId: string; text: string } | null = null;
     for (let expHop = 0; expHop <= DEFAULT_MAX_HANDOFF_HOPS; expHop++) {
@@ -2601,6 +2633,7 @@ export async function handleExploreTurnEffect(
         });
         handle = await host.driver.startSession({
           projectId: payload.projectId,
+          ...(explorerEngineType ? { engineType: explorerEngineType } : {}),
           role: "explorer",
           providerId: expProviderId,
           modelId: expModelId,
@@ -2845,5 +2878,7 @@ export async function handleExploreTurnEffect(
       host.deps.onBroadcastDispatchUpdated?.(payload.projectId);
     }
   }
+    },
+  );
 }
 

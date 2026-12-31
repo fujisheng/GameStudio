@@ -22,6 +22,7 @@ import {
   getAllowedGsorgToolNames,
   inferSessionPurposeFromDispatch,
   isReadOnlyAnalysisRequest,
+  normalizeWorkItemPriority,
   type BotReplyPolicy,
   type BotTurnActionRecord,
   type FileAccessMode,
@@ -346,11 +347,21 @@ export class GsorgToolExecutor {
     }
   }
 
+  private shouldEnforceCoordinatorBoundary(ctx: GsorgToolCallContext): boolean {
+    const profile = this.memberProfileService.getBotProfile(ctx.memberId);
+    if (profile) {
+      return profile.behaviorProfile === "coordinator";
+    }
+    return this.isDirectorBot(ctx.projectId, ctx.memberId);
+  }
+
   private assertBoundary(
+    ctx: GsorgToolCallContext,
     channel: "org_send" | "org_item_description" | "org_ask_human" | "org_route_ticket_mandate",
     text: string,
   ): void {
     if (!text.trim()) return;
+    if (!this.shouldEnforceCoordinatorBoundary(ctx)) return;
     const audit = auditCoordinatorBoundary({ channel, text });
     if (!audit.allowed) {
       throw new ServiceError(
@@ -447,13 +458,21 @@ export class GsorgToolExecutor {
     toolName: string,
   ) {
     this.assertPermission(ctx, "edit_items", toolName);
-    const existing = this.workItemService.getWorkItem(ctx.projectId, itemId);
+    const resolvedId = this.workItemService.resolveWorkItemRef(ctx.projectId, itemId) ?? itemId;
+    const existing = this.workItemService.getWorkItem(ctx.projectId, resolvedId);
     if (!existing) {
       throw new ServiceError(`Work item '${itemId}' not found`, 404, "WORK_ITEM_NOT_FOUND");
     }
-    const isOwnerOrAssignee =
-      existing.ownerMemberId === ctx.memberId || existing.assigneeMemberId === ctx.memberId;
-    if (isOwnerOrAssignee || this.isDirectorBot(ctx.projectId, ctx.memberId)) {
+    const isAssignee = existing.assigneeMemberId === ctx.memberId;
+    const isRequester = existing.requesterMemberId === ctx.memberId;
+    const isUnassignedOwner =
+      !existing.assigneeMemberId && existing.ownerMemberId === ctx.memberId;
+    if (
+      isAssignee ||
+      isRequester ||
+      isUnassignedOwner ||
+      this.isDirectorBot(ctx.projectId, ctx.memberId)
+    ) {
       return existing;
     }
     const perms = this.memberOrgAclService.getEffectivePermissionsForMember(
@@ -464,14 +483,15 @@ export class GsorgToolExecutor {
         onBehalfOfUserId: ctx.onBehalfOfUserId,
       },
     ).effective;
+    const responsibilityHolder = existing.assigneeMemberId ?? existing.ownerMemberId;
     if (
       perms.manage_org === true ||
-      this.orgGraphService.isSubordinate(ctx.projectId, ctx.memberId, existing.ownerMemberId)
+      this.orgGraphService.isSubordinate(ctx.projectId, ctx.memberId, responsibilityHolder)
     ) {
       return existing;
     }
     throw new ServiceError(
-      `仅任务负责人（${existing.ownerMemberId}）、被指派成员或项目主管可操作该任务状态`,
+      `仅任务被指派成员（${responsibilityHolder}）、需求方或项目主管可修改该任务状态；如需协同请改用 org_item_comment 留言沟通`,
       403,
       "WORK_ITEM_OWNER_REQUIRED",
     );
@@ -542,7 +562,8 @@ export class GsorgToolExecutor {
         };
       }
       case "org_item_show": {
-        const itemId = String(args.itemId ?? "");
+        const rawItemId = String(args.itemId ?? "");
+        const itemId = this.workItemService.resolveWorkItemRef(ctx.projectId, rawItemId) ?? rawItemId;
         ctx.onContextRefRead?.("work_item", itemId);
         return this.readGateway.readWorkItemDetail(ctx.projectId, itemId);
       }
@@ -605,7 +626,7 @@ export class GsorgToolExecutor {
         const msgType = OrgMessageTypeSchema.parse(args.msgType ?? args.type ?? "chat");
         const subject = String(args.subject ?? "");
         const bodyMd = String(args.bodyMd ?? args.body ?? "");
-        this.assertBoundary("org_send", `${subject}\n${bodyMd}`);
+        this.assertBoundary(ctx, "org_send", `${subject}\n${bodyMd}`);
 
         const recipientMemberIds = Array.isArray(args.recipientMemberIds)
           ? (args.recipientMemberIds as string[])
@@ -666,7 +687,7 @@ export class GsorgToolExecutor {
         this.assertPermission(ctx, "message", toolName);
         const replyToMessageId = String(args.replyToMessageId ?? args.messageId ?? ctx.triggerMessageId ?? "");
         const bodyMd = String(args.bodyMd ?? args.body ?? "");
-        this.assertBoundary("org_send", bodyMd);
+        this.assertBoundary(ctx, "org_send", bodyMd);
         const threadId =
           typeof args.threadId === "string" && args.threadId.trim()
             ? args.threadId.trim()
@@ -692,9 +713,10 @@ export class GsorgToolExecutor {
       }
       case "org_ask_human": {
         this.assertPermission(ctx, "message", toolName);
-        const itemId = String(args.itemId ?? "");
+        const rawItemId = String(args.itemId ?? "");
+        const itemId = this.workItemService.resolveWorkItemRef(ctx.projectId, rawItemId) ?? rawItemId;
         const question = String(args.question ?? "");
-        this.assertBoundary("org_ask_human", question);
+        this.assertBoundary(ctx, "org_ask_human", question);
         const currentItem = this.workItemService.getWorkItem(ctx.projectId, itemId);
         if (!currentItem) {
           throw new ServiceError(`Work item '${itemId}' not found`, 404, "WORK_ITEM_NOT_FOUND");
@@ -742,8 +764,9 @@ export class GsorgToolExecutor {
       case "org_item_add": {
         this.assertPermission(ctx, "edit_items", toolName);
         const descriptionMd = String(args.descriptionMd ?? "");
-        this.assertBoundary("org_item_description", descriptionMd);
+        this.assertBoundary(ctx, "org_item_description", descriptionMd);
         const itemTitle = String(args.title ?? "");
+        const normalizedPriority = normalizeWorkItemPriority(args.priority) ?? "p2";
         const resolvedMissionId =
           typeof args.missionId === "string" && args.missionId.trim()
             ? args.missionId.trim()
@@ -755,7 +778,7 @@ export class GsorgToolExecutor {
             descriptionMd,
             doneMeans: String(args.doneMeans ?? ""),
             itemType: typeof args.itemType === "string" ? args.itemType : "task",
-            priority: typeof args.priority === "string" ? args.priority : "p2",
+            priority: normalizedPriority,
             parentItemId: typeof args.parentItemId === "string" ? args.parentItemId : undefined,
             ...(resolvedMissionId ? { missionId: resolvedMissionId } : {}),
             ...(ctx.triggerThreadId ? { originThreadId: ctx.triggerThreadId } : {}),
@@ -776,8 +799,9 @@ export class GsorgToolExecutor {
       case "org_update_work_item": {
         const parsed = OrgUpdateWorkItemInputSchema.parse(args);
         const existing = this.assertBotCanMutateWorkItem(ctx, parsed.itemId, toolName);
+        const targetItemId = existing.id;
         if (typeof parsed.descriptionMd === "string") {
-          this.assertBoundary("org_item_description", parsed.descriptionMd);
+          this.assertBoundary(ctx, "org_item_description", parsed.descriptionMd);
         }
         if (
           parsed.reviewPolicy !== undefined &&
@@ -790,32 +814,39 @@ export class GsorgToolExecutor {
             "REVIEW_POLICY_DIRECTOR_ONLY",
           );
         }
-        if (parsed.reviewPolicy !== undefined || parsed.title !== undefined || parsed.descriptionMd !== undefined || parsed.doneMeans !== undefined || parsed.progressPct !== undefined) {
+        const hasFieldPatch =
+          parsed.reviewPolicy !== undefined ||
+          parsed.title !== undefined ||
+          parsed.descriptionMd !== undefined ||
+          parsed.doneMeans !== undefined ||
+          parsed.progressPct !== undefined ||
+          parsed.priority !== undefined;
+        if (hasFieldPatch) {
           this.workItemService.updateWorkItem(
             ctx.projectId,
-            parsed.itemId,
+            targetItemId,
             {
               expectedVersion: parsed.expectedVersion,
               title: parsed.title,
               descriptionMd: parsed.descriptionMd,
               doneMeans: parsed.doneMeans,
               progressPct: parsed.progressPct,
+              priority: parsed.priority,
               reviewPolicy: parsed.reviewPolicy,
             },
             { memberId: ctx.memberId, actorKind: "bot" },
           );
         }
-        const refreshedVersion =
-          parsed.reviewPolicy !== undefined || parsed.title !== undefined || parsed.descriptionMd !== undefined || parsed.doneMeans !== undefined || parsed.progressPct !== undefined
-            ? (this.workItemService.getWorkItem(ctx.projectId, parsed.itemId)?.version ?? parsed.expectedVersion)
-            : parsed.expectedVersion;
+        const refreshedVersion = hasFieldPatch
+          ? (this.workItemService.getWorkItem(ctx.projectId, targetItemId)?.version ?? parsed.expectedVersion)
+          : parsed.expectedVersion;
         if (parsed.status === "in_review") {
           return {
             item: this.workItemService.submitWorkItemForReview(
               ctx.projectId,
-              parsed.itemId,
+              targetItemId,
               {
-                itemId: parsed.itemId,
+                itemId: targetItemId,
                 expectedVersion: refreshedVersion,
                 summary: parsed.reason?.trim() || "提请人类 Owner 审阅",
               },
@@ -827,9 +858,9 @@ export class GsorgToolExecutor {
           return {
             item: this.workItemService.completeWorkItem(
               ctx.projectId,
-              parsed.itemId,
+              targetItemId,
               {
-                itemId: parsed.itemId,
+                itemId: targetItemId,
                 expectedVersion: refreshedVersion,
                 summary: parsed.reason,
                 reason: parsed.reason,
@@ -842,7 +873,7 @@ export class GsorgToolExecutor {
           return {
             item: this.workItemService.transitionWorkItem(
               ctx.projectId,
-              parsed.itemId,
+              targetItemId,
               {
                 expectedVersion: refreshedVersion,
                 toStatus: parsed.status,
@@ -856,17 +887,17 @@ export class GsorgToolExecutor {
           };
         }
         return {
-          item: this.workItemService.getWorkItem(ctx.projectId, parsed.itemId),
+          item: this.workItemService.getWorkItem(ctx.projectId, targetItemId),
         };
       }
       case "org_submit_work_item_for_review": {
         const parsed = OrgSubmitWorkItemForReviewInputSchema.parse(args);
-        this.assertBotCanMutateWorkItem(ctx, parsed.itemId, toolName);
+        const existing = this.assertBotCanMutateWorkItem(ctx, parsed.itemId, toolName);
         return {
           item: this.workItemService.submitWorkItemForReview(
             ctx.projectId,
-            parsed.itemId,
-            parsed,
+            existing.id,
+            { ...parsed, itemId: existing.id },
             { memberId: ctx.memberId, actorKind: "bot" },
           ),
         };
@@ -874,21 +905,22 @@ export class GsorgToolExecutor {
       case "org_complete_work_item":
       case "org_item_done": {
         const parsed = OrgCompleteWorkItemInputSchema.parse(args);
-        this.assertBotCanMutateWorkItem(ctx, parsed.itemId, toolName);
+        const existing = this.assertBotCanMutateWorkItem(ctx, parsed.itemId, toolName);
         return {
           item: this.workItemService.completeWorkItem(
             ctx.projectId,
-            parsed.itemId,
-            parsed,
+            existing.id,
+            { ...parsed, itemId: existing.id },
             { memberId: ctx.memberId, actorKind: "bot" },
           ),
         };
       }
       case "org_item_comment": {
         this.assertPermission(ctx, "message", toolName);
-        const itemId = String(args.itemId ?? "");
+        const rawItemId = String(args.itemId ?? "");
+        const itemId = this.workItemService.resolveWorkItemRef(ctx.projectId, rawItemId) ?? rawItemId;
         const bodyMd = String(args.bodyMd ?? "");
-        this.assertBoundary("org_send", bodyMd);
+        this.assertBoundary(ctx, "org_send", bodyMd);
         return {
           event: this.workItemService.addComment(
             ctx.projectId,
@@ -900,10 +932,12 @@ export class GsorgToolExecutor {
       }
       case "org_item_link": {
         this.assertPermission(ctx, "edit_items", toolName);
+        const rawItemId = String(args.itemId ?? "");
+        const itemId = this.workItemService.resolveWorkItemRef(ctx.projectId, rawItemId) ?? rawItemId;
         return {
           link: this.workItemService.addLink(
             ctx.projectId,
-            String(args.itemId ?? ""),
+            itemId,
             String(args.kind ?? "url") as "ticket" | "explore_plan" | "message" | "artifact" | "task_report" | "url" | "effect" | "thread",
             String(args.ref ?? ""),
             {},
@@ -914,7 +948,8 @@ export class GsorgToolExecutor {
       case "org_record_decision": {
         this.assertPermission(ctx, "edit_items", toolName);
         const parsed = OrgRecordDecisionInputSchema.parse(args);
-        const { itemId, ...decisionInput } = parsed;
+        const { itemId: rawItemId, ...decisionInput } = parsed;
+        const itemId = this.workItemService.resolveWorkItemRef(ctx.projectId, rawItemId) ?? rawItemId;
         return {
           decision: this.workItemService.createWorkItemDecision(
             ctx.projectId,
@@ -925,13 +960,13 @@ export class GsorgToolExecutor {
         };
       }
       case "org_item_cancel": {
-        this.assertPermission(ctx, "edit_items", toolName);
+        const existing = this.assertBotCanMutateWorkItem(ctx, String(args.itemId ?? ""), toolName);
         return {
           item: this.workItemService.transitionWorkItem(
             ctx.projectId,
-            String(args.itemId ?? ""),
+            existing.id,
             {
-              expectedVersion: Number(args.expectedVersion ?? 1),
+              expectedVersion: Number(args.expectedVersion ?? existing.version),
               toStatus: "canceled",
               reason: String(args.reason ?? "canceled by bot"),
             },
@@ -967,7 +1002,7 @@ export class GsorgToolExecutor {
             );
           }
           for (const item of parsedBatch.data.items) {
-            this.assertBoundary("org_route_ticket_mandate", item.mandate);
+            this.assertBoundary(ctx, "org_route_ticket_mandate", item.mandate);
             const tt = (item.taskType ?? defaultTaskType ?? "").toLowerCase();
             if (profile?.autonomy === "read_only" && !READ_ONLY_AUTONOMY_ALLOWED_TASK_TYPES.has(tt)) {
               throw new ServiceError(
@@ -1031,6 +1066,7 @@ export class GsorgToolExecutor {
               missionId: created.missionId ?? batchMissionId,
               itemId: ticket.itemId ?? reqItem?.itemId ?? null,
               taskType: reqItem?.taskType ?? defaultTaskType ?? null,
+              ticketStatus: ticket.status ?? null,
               source: "org_route_ticket_batch",
             });
             return {
@@ -1055,7 +1091,7 @@ export class GsorgToolExecutor {
           throw new ServiceError("title and mandate are required", 400, "INVALID_DISPATCH_INPUT");
         }
         const taskType = typeof args.taskType === "string" ? args.taskType : undefined;
-        this.assertBoundary("org_route_ticket_mandate", mandate);
+        this.assertBoundary(ctx, "org_route_ticket_mandate", mandate);
 
         if (profile?.autonomy === "read_only") {
           const tt = (taskType ?? defaultTaskType ?? "").toLowerCase();
@@ -1139,6 +1175,7 @@ export class GsorgToolExecutor {
           missionId: ticket.missionId ?? missionId,
           itemId,
           taskType: taskType ?? defaultTaskType ?? null,
+          ticketStatus: ticket.status ?? null,
           source: "org_route_ticket",
         });
         return {
@@ -1368,6 +1405,8 @@ export class GsorgToolExecutor {
           parentMessageId: concluded.parentMessageId,
           missionId: concluded.thread.missionId,
           alreadyConcluded: concluded.alreadyConcluded,
+          nextStep:
+            "该动态协作群已结项归档，严禁再向此线程发送消息（org_send/org_reply）；如需同步结论请改向项目主管主线程汇报或结束本轮。",
         };
       }
 

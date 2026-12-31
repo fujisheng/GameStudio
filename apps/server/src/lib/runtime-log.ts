@@ -53,19 +53,25 @@ function readOptionalNumber(
 }
 
 function extractTokenMetrics(fields: Record<string, unknown>): DiagTokenMetrics | undefined {
-  const input = readOptionalNumber(fields, "inputTokens");
-  const output = readOptionalNumber(fields, "outputTokens");
-  const cached = readOptionalNumber(fields, "cachedInputTokens");
+  const input = readOptionalNumber(fields, "inputTokens") ?? readOptionalNumber(fields, "input");
+  const output = readOptionalNumber(fields, "outputTokens") ?? readOptionalNumber(fields, "output");
+  const cached =
+    readOptionalNumber(fields, "cachedInputTokens") ??
+    readOptionalNumber(fields, "cacheReadTokens") ??
+    readOptionalNumber(fields, "cacheReadInputTokens") ??
+    readOptionalNumber(fields, "cached");
+  const explicitTotal = readOptionalNumber(fields, "totalTokens") ?? readOptionalNumber(fields, "total");
   const costUsd = readOptionalNumber(fields, "costUsd");
   if (
     input === undefined &&
     output === undefined &&
     cached === undefined &&
+    explicitTotal === undefined &&
     costUsd === undefined
   ) {
     return undefined;
   }
-  const total = (input ?? 0) + (output ?? 0) + (cached ?? 0);
+  const total = explicitTotal ?? (input ?? 0) + (output ?? 0) + (cached ?? 0);
   return {
     ...(input !== undefined ? { input } : {}),
     ...(output !== undefined ? { output } : {}),

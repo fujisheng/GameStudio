@@ -445,6 +445,43 @@ export class OrgGuardrailService {
     return 0;
   }
 
+  private resolveEffectiveConsecutiveBotMessageLimit(
+    projectId: string,
+    threadId: string,
+    baseLimit: number,
+  ): number {
+    try {
+      const t = getOrgScopedTables(projectId);
+      const row = this.db
+        .prepare(
+          `SELECT is_dynamic_group, group_status, participants_json, group_max_messages
+           FROM ${t.orgThreads}
+           WHERE project_id = ? AND id = ?
+           LIMIT 1`,
+        )
+        .get(projectId, threadId) as
+        | {
+            is_dynamic_group?: number;
+            group_status?: string;
+            participants_json?: string | null;
+            group_max_messages?: number | null;
+          }
+        | undefined;
+      if (row && row.is_dynamic_group === 1 && row.group_status === "active") {
+        const participantIds = parseJson<string[]>(row.participants_json ?? "[]", []);
+        const botCount = Math.max(1, participantIds.length);
+        const cap =
+          typeof row.group_max_messages === "number" && row.group_max_messages > 0
+            ? row.group_max_messages
+            : Math.max(baseLimit, botCount * 4);
+        return Math.max(baseLimit, Math.min(cap, botCount * 2));
+      }
+    } catch {
+      // Fall back to base limit on stripped schemas
+    }
+    return baseLimit;
+  }
+
   checkMessageGuardrails(input: {
     projectId: string;
     threadId: string;
@@ -501,13 +538,18 @@ export class OrgGuardrailService {
     }
 
     const consecutive = this.countConsecutiveBotMessagesInThread(input.projectId, input.threadId);
-    if (consecutive >= cfg.maxConsecutiveBotMessagesInThread) {
+    const effectiveLimit = this.resolveEffectiveConsecutiveBotMessageLimit(
+      input.projectId,
+      input.threadId,
+      cfg.maxConsecutiveBotMessagesInThread,
+    );
+    if (consecutive >= effectiveLimit) {
       return {
         action: "hold_and_escalate",
         heldReason: "thread_bot_roundtrip_limit",
         detail: {
           consecutiveBotMessages: consecutive,
-          maxConsecutiveBotMessagesInThread: cfg.maxConsecutiveBotMessagesInThread,
+          maxConsecutiveBotMessagesInThread: effectiveLimit,
         },
       };
     }
@@ -634,14 +676,19 @@ export class OrgGuardrailService {
 
       if (input.threadId) {
         const consecutive = this.countConsecutiveBotMessagesInThread(input.projectId, input.threadId);
-        if (consecutive >= cfg.maxConsecutiveBotMessagesInThread) {
+        const effectiveLimit = this.resolveEffectiveConsecutiveBotMessageLimit(
+          input.projectId,
+          input.threadId,
+          cfg.maxConsecutiveBotMessagesInThread,
+        );
+        if (consecutive >= effectiveLimit) {
           return {
             allowed: false,
             heldReason: "thread_bot_roundtrip_limit",
             shouldEscalate: true,
             detail: {
               consecutiveBotMessages: consecutive,
-              maxConsecutiveBotMessagesInThread: cfg.maxConsecutiveBotMessagesInThread,
+              maxConsecutiveBotMessagesInThread: effectiveLimit,
             },
           };
         }

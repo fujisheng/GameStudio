@@ -455,18 +455,19 @@ export class EffectsQueue {
     return false;
   }
 
-  /** Immediately wakes all deferred effects of a kind whose payload/metadata matches the predicate. */
+  /** Immediately wakes deferred effects of a kind whose payload/metadata matches the predicate (FIFO). */
   rescheduleMatchingDueNow(
     kind: EffectKind,
     predicate: (
       payload: Record<string, unknown>,
       meta: { effectKey: string; lastError: string | null },
     ) => boolean,
+    options?: { limit?: number },
   ): number {
     if (!this.db.open) return 0;
     const rows = this.db
       .prepare(
-        "SELECT effect_key, payload_json, last_error FROM scheduling_effects WHERE kind = ? AND due_at < ?",
+        "SELECT effect_key, payload_json, last_error FROM scheduling_effects WHERE kind = ? AND due_at < ? ORDER BY created_at ASC",
       )
       .all(kind, EFFECT_DEAD_LETTER_DUE_AT) as Array<{
       effect_key: string;
@@ -475,6 +476,8 @@ export class EffectsQueue {
     }>;
     if (rows.length === 0) return 0;
 
+    const maxWake =
+      options?.limit && options.limit > 0 ? Math.floor(options.limit) : Number.POSITIVE_INFINITY;
     const now = Date.now();
     const stmt = this.db.prepare(
       `UPDATE scheduling_effects
@@ -484,6 +487,7 @@ export class EffectsQueue {
     let updated = 0;
     this.db.transaction(() => {
       for (const row of rows) {
+        if (updated >= maxWake) break;
         let payload: Record<string, unknown> = {};
         try {
           payload = JSON.parse(row.payload_json) as Record<string, unknown>;

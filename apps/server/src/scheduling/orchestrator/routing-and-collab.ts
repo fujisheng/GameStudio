@@ -1,6 +1,12 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  bootstrapProjectWorkspace,
+  detectWebPreviewDir,
+  generateSafeProjectSlug,
+  isEmptyOrNewDirectory,
+} from "../../services/project-bootstrap-service.js";
 import type Database from "better-sqlite3";
 import {
   COORDINATOR_ROLE_BOUNDARY_RULES,
@@ -449,26 +455,50 @@ export async function createProjectForGlobalCoordinator(
     };
   }
 
-  const baseSlug =
-    input.name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "game";
-  let slug = baseSlug;
-  let idx = 2;
-  while (host.deps.projectService.getProjectBySlug(slug)) {
-    slug = `${baseSlug}-${idx}`;
-    idx += 1;
-  }
+  const slug = generateSafeProjectSlug(input.name, (candidate) =>
+    Boolean(host.deps.projectService.getProjectBySlug(candidate)),
+  );
   const workspacePath = input.localPath?.trim()
     ? path.resolve(input.localPath.trim())
     : path.join(host.deps.config.dataDir, "games", slug);
-  fs.mkdirSync(workspacePath, { recursive: true });
+  const engineType = input.engineType ?? "web";
+  const isEmptyOrNewDir = isEmptyOrNewDirectory(workspacePath);
+  let resolvedWorkspacePath = workspacePath;
+  let starterWebDir: string | undefined;
+  if (!input.localPath?.trim() || isEmptyOrNewDir) {
+    const boot = bootstrapProjectWorkspace({
+      workspacePath,
+      projectName: input.name.trim(),
+      idea: input.idea.trim(),
+      engineType,
+      ensureGit: true,
+    });
+    resolvedWorkspacePath = boot.workspacePath;
+    starterWebDir = boot.starterWebDir;
+  } else {
+    fs.mkdirSync(workspacePath, { recursive: true });
+    const isExistingGitRepo = fs.existsSync(path.join(workspacePath, ".git"));
+    if (
+      !isExistingGitRepo &&
+      !fs.existsSync(path.join(workspacePath, "README.md"))
+    ) {
+      fs.writeFileSync(
+        path.join(workspacePath, "README.md"),
+        `# ${input.name.trim()}\n\n${input.idea.trim()}\n`,
+        "utf8",
+      );
+    }
+    starterWebDir =
+      engineType === "web"
+        ? (detectWebPreviewDir(workspacePath) ?? undefined)
+        : undefined;
+  }
   const project = host.deps.projectService.createProject({
     slug,
     name: input.name.trim(),
     description: input.idea.trim().slice(0, 240),
-    engineType: input.engineType ?? "web",
+    engineType,
+    ...(starterWebDir ? { settings: { starterWebDir } } : {}),
   });
   host.ensureThreadRow(project.id);
   host.deps.db
@@ -477,13 +507,13 @@ export async function createProjectForGlobalCoordinator(
        SET orca_repo_path = ?, active_goal = ?, updated_at = ?
        WHERE project_id = ?`,
     )
-    .run(workspacePath, input.idea.trim(), Date.now(), project.id);
+    .run(resolvedWorkspacePath, input.idea.trim(), Date.now(), project.id);
   return {
     projectId: project.id,
     name: project.name,
     slug: project.slug,
     engineType: project.engineType,
-    workspacePath,
+    workspacePath: resolvedWorkspacePath,
     autoStarted: false,
   };
 }

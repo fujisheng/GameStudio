@@ -133,6 +133,50 @@ const PREVIEW_MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".txt": "text/plain; charset=utf-8",
 };
 
+function isRealPathWithinBase(candidateReal: string, baseReal: string): boolean {
+  const cmp = (p: string) =>
+    process.platform === "darwin" || process.platform === "win32"
+      ? p.toLowerCase()
+      : p;
+  const c = cmp(candidateReal);
+  const b = cmp(baseReal);
+  const prefix = b.endsWith(path.sep) ? b : `${b}${path.sep}`;
+  return c === b || c.startsWith(prefix);
+}
+
+function hasSafeIndexHtml(dirReal: string): boolean {
+  const indexPath = path.join(dirReal, "index.html");
+  if (!fs.existsSync(indexPath)) return false;
+  try {
+    const indexReal = fs.realpathSync(indexPath);
+    return isRealPathWithinBase(indexReal, dirReal);
+  } catch {
+    return false;
+  }
+}
+
+function resolveProjectRepoRootPath(ctx: AppContext, projectId: string): string | null {
+  const row = ctx.db
+    .prepare(
+      "SELECT orca_repo_path FROM project_dispatch_threads WHERE project_id = ? LIMIT 1",
+    )
+    .get(projectId) as { orca_repo_path: string | null } | undefined;
+  const threadRepo = row?.orca_repo_path?.trim();
+  if (threadRepo && fs.existsSync(threadRepo)) {
+    return threadRepo;
+  }
+  const binding = ctx.db
+    .prepare(
+      "SELECT local_path FROM runner_project_bindings WHERE project_id = ? AND enabled = 1 ORDER BY is_primary DESC LIMIT 1",
+    )
+    .get(projectId) as { local_path: string | null } | undefined;
+  const boundPath = binding?.local_path?.trim();
+  if (boundPath && fs.existsSync(boundPath)) {
+    return boundPath;
+  }
+  return null;
+}
+
 function resolveProjectStarterWebDir(
   ctx: AppContext,
   project: Project,
@@ -141,45 +185,58 @@ function resolveProjectStarterWebDir(
     typeof project.settings?.starterWebDir === "string"
       ? project.settings.starterWebDir.trim()
       : "";
-  if (!raw || !fs.existsSync(raw)) {
-    return null;
-  }
-  const starterReal = fs.realpathSync(raw);
+  const threadRepo = resolveProjectRepoRootPath(ctx, project.id);
 
-  let allowed = false;
-  const gamesRootAbs = path.resolve(ctx.config.dataDir, "games");
-  if (fs.existsSync(gamesRootAbs)) {
-    const gamesReal = fs.realpathSync(gamesRootAbs);
-    if (
-      starterReal === gamesReal ||
-      starterReal.startsWith(`${gamesReal}${path.sep}`)
-    ) {
-      allowed = true;
+  if (raw && fs.existsSync(raw)) {
+    const starterReal = fs.realpathSync(raw);
+
+    let allowed = false;
+    const gamesRootAbs = path.resolve(ctx.config.dataDir, "games");
+    if (fs.existsSync(gamesRootAbs)) {
+      const gamesReal = fs.realpathSync(gamesRootAbs);
+      if (isRealPathWithinBase(starterReal, gamesReal)) {
+        allowed = true;
+      }
+    }
+
+    if (!allowed && threadRepo) {
+      const threadReal = fs.realpathSync(threadRepo);
+      if (isRealPathWithinBase(starterReal, threadReal)) {
+        allowed = true;
+      }
+    }
+
+    if (allowed && hasSafeIndexHtml(starterReal)) {
+      return starterReal;
     }
   }
 
-  if (!allowed) {
-    const row = ctx.db
-      .prepare(
-        "SELECT orca_repo_path FROM project_dispatch_threads WHERE project_id = ? LIMIT 1",
-      )
-      .get(project.id) as { orca_repo_path: string | null } | undefined;
-    const threadRepo = row?.orca_repo_path?.trim();
-    if (threadRepo && fs.existsSync(threadRepo)) {
-      const threadReal = fs.realpathSync(threadRepo);
-      if (starterReal === threadReal) {
-        allowed = true;
+  // Generic safe fallback for Web projects without explicit starterWebDir:
+  // probe repo root and common static output folders with strict realpath boundary checks.
+  if (project.engineType === "web" && threadRepo) {
+    let repoReal: string;
+    try {
+      repoReal = fs.realpathSync(threadRepo);
+    } catch {
+      return null;
+    }
+    for (const sub of ["", "dist", "build", "public"] as const) {
+      const candidate = sub ? path.join(repoReal, sub) : repoReal;
+      if (!fs.existsSync(candidate)) continue;
+      let candReal: string;
+      try {
+        candReal = fs.realpathSync(candidate);
+      } catch {
+        continue;
+      }
+      if (!isRealPathWithinBase(candReal, repoReal)) continue;
+      if (hasSafeIndexHtml(candReal)) {
+        return candReal;
       }
     }
   }
 
-  if (!allowed) {
-    return null;
-  }
-  if (!fs.existsSync(path.join(starterReal, "index.html"))) {
-    return null;
-  }
-  return starterReal;
+  return null;
 }
 
 /** 注册 Multipart 流式产物上传、WebP 缩略图、原件读取与严格 CSP 沙箱网关路由 */

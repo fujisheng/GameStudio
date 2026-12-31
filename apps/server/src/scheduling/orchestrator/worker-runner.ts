@@ -103,7 +103,12 @@ import {
 import { recordExecutionEvent } from "../../services/execution-trace-service.js";
 import { ServiceError } from "../../services/json-helpers.js";
 import { logRuntimeEvent } from "../../lib/runtime-log.js";
-import { getDefaultLocalDiagnosticLogger } from "../../diagnostics/index.js";
+import {
+  createTraceId,
+  getCurrentDiagContext,
+  getDefaultLocalDiagnosticLogger,
+  runWithDiagContext,
+} from "../../diagnostics/index.js";
 import { buildWorkerToolsForSession } from "../mcp-gateway/tool-schemas.js";
 import { resolveProjectWorkspaceRoot } from "../../services/project-knowledge-service.js";
 import {
@@ -382,6 +387,9 @@ export function recordWorkerTurnUsage(
   const inputTokens = readNonNegativeInt(usage?.inputTokens);
   const cachedInputTokens = readNonNegativeInt(usage?.cachedInputTokens);
   const outputTokens = readNonNegativeInt(usage?.outputTokens);
+  const totalTokens =
+    readNonNegativeInt(usage?.totalTokens) ||
+    inputTokens + cachedInputTokens + outputTokens;
   const costUsd = readNonNegativeNum(usage?.costUsd);
   const hasRealUsage =
     Boolean(usage) && (inputTokens + cachedInputTokens + outputTokens > 0 || costUsd > 0);
@@ -423,6 +431,7 @@ export function recordWorkerTurnUsage(
       inputTokens,
       cachedInputTokens,
       outputTokens,
+      totalTokens,
       costUsd,
       usageSource: usage.usageSource,
       usageReported: true,
@@ -665,31 +674,228 @@ export async function clearAllReviewGraceSessions(
   );
 }
 
+const SERIAL_LEASE_BACKOFF_BASE_MS = 15_000;
+const SERIAL_LEASE_BACKOFF_MAX_MS = 30_000;
+const TERMINAL_STATUSES_FOR_PROBE = new Set([
+  "merged",
+  "stopped",
+  "failed",
+  "blocked",
+  "merge_blocked",
+  "canceled",
+  "cancelled",
+  "ready_to_merge",
+  "merging",
+]);
+
+function removeSerialLeaseWaiter(
+  host: OrchestratorHost,
+  projectId: string,
+  ticketId: string,
+): void {
+  const waiters = host.state.serialLeaseWaiters.get(projectId);
+  if (!waiters) return;
+  waiters.delete(ticketId);
+  if (waiters.size === 0) {
+    host.state.serialLeaseWaiters.delete(projectId);
+  }
+}
+
+function deferForSerialSharedLease(
+  host: OrchestratorHost,
+  ticket: SchedulingTicket,
+  assignmentId: string,
+  waitingReason: string,
+): never {
+  let waiters = host.state.serialLeaseWaiters.get(ticket.projectId);
+  if (!waiters) {
+    waiters = new Map();
+    host.state.serialLeaseWaiters.set(ticket.projectId, waiters);
+  }
+  const existing = waiters.get(ticket.id);
+  const retries = (existing?.retries ?? 0) + 1;
+  if (existing) {
+    existing.retries = retries;
+  } else {
+    waiters.set(ticket.id, {
+      effectKey: ticket.id,
+      retries,
+      enqueuedAt: Date.now(),
+    });
+  }
+  const delayMs = Math.min(
+    SERIAL_LEASE_BACKOFF_MAX_MS,
+    SERIAL_LEASE_BACKOFF_BASE_MS * Math.pow(2, Math.min(retries - 1, 1)),
+  );
+  host.telemetryTracker.transitionPhase(ticket.id, "waiting_executor", {
+    projectId: ticket.projectId,
+    assignmentId,
+    workItemId: ticket.itemId ?? null,
+    missionId: ticket.missionId ?? null,
+    waitingReason,
+  });
+  throw new EffectLaterError(delayMs, waitingReason);
+}
+
+export function onSerialLeaseReleased(
+  host: OrchestratorHost,
+  projectId: string,
+): void {
+  const waiters = host.state.serialLeaseWaiters.get(projectId);
+  let wokeHead = false;
+  if (waiters && waiters.size > 0) {
+    for (const [waiterTicketId, entry] of Array.from(waiters.entries())) {
+      waiters.delete(waiterTicketId);
+      const t = host.engine.getTicket(waiterTicketId);
+      if (
+        !t ||
+        t.archivedAt !== null ||
+        t.endedAt != null ||
+        t.status !== "queued"
+      ) {
+        continue;
+      }
+      if (host.effects.rescheduleDueNow("launch_assignment", entry.effectKey)) {
+        wokeHead = true;
+        break;
+      }
+    }
+    if (waiters.size === 0) {
+      host.state.serialLeaseWaiters.delete(projectId);
+    }
+  }
+  if (!wokeHead) {
+    host.effects.rescheduleMatchingDueNow(
+      "launch_assignment",
+      (p, meta) =>
+        p.projectId === projectId &&
+        Boolean(meta.lastError?.startsWith("serial_shared")),
+      { limit: 1 },
+    );
+  }
+  host.effects.rescheduleMatchingDueNow(
+    "merge_ticket",
+    (p, meta) =>
+      p.projectId === projectId &&
+      Boolean(meta.lastError?.startsWith("Waiting for active serial_shared")),
+    { limit: 1 },
+  );
+  host.effects.kick();
+}
+
 export async function requestWorkerStatus(
   host: OrchestratorHost,
-  
   ticketId: string,
-): Promise<{ asked: boolean; detail: string }> {
+): Promise<{
+  asked: boolean;
+  detail: string;
+  reason?: string;
+  latestReportAvailable?: boolean;
+}> {
   const ticket = host.engine.getTicket(ticketId);
-  if (!ticket?.activeAssignmentId) {
-    return { asked: false, detail: "No active assignment" };
+  if (!ticket) {
+    return {
+      asked: false,
+      reason: "session_already_ended",
+      detail: "Ticket not found",
+      latestReportAvailable: false,
+    };
+  }
+  const hasLatestReport = Boolean(ticket.latestReport);
+  if (TERMINAL_STATUSES_FOR_PROBE.has(ticket.status) || ticket.endedAt != null) {
+    return {
+      asked: false,
+      reason: "session_already_ended",
+      detail: `Ticket status is ${ticket.status}`,
+      latestReportAvailable: hasLatestReport,
+    };
+  }
+  if (!ticket.activeAssignmentId) {
+    return {
+      asked: false,
+      reason: "session_already_ended",
+      detail: "No active assignment",
+      latestReportAvailable: hasLatestReport,
+    };
   }
   const asg = host.engine.getAssignment(ticket.activeAssignmentId);
   if (!asg?.driverSessionId || asg.status !== "running") {
     return {
       asked: false,
+      reason: "session_already_ended",
       detail: `Assignment status is ${asg?.status ?? "none"}`,
+      latestReportAvailable: hasLatestReport,
+    };
+  }
+  if (host.driver.isSessionAlive && !host.driver.isSessionAlive(asg.driverSessionId)) {
+    return {
+      asked: false,
+      reason: "session_already_ended",
+      detail: "Driver session is no longer active",
+      latestReportAvailable: hasLatestReport,
     };
   }
   const outputLanguage = host.readSettingsSnapshot().outputLanguage;
-  await host.driver.sendPrompt(
-    asg.driverSessionId,
-    [
-      "请简短调用 `worker_report(state='progress', summary=...)` 汇报你当前的进度与下一步。",
-      buildOutputLanguageReminder(outputLanguage),
-    ].join("\n"),
-  );
-  return { asked: true, detail: "Status request sent to worker" };
+  let probeTimer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const promptPromise = host.driver.sendPrompt(
+      asg.driverSessionId,
+      [
+        "请简短调用 `worker_report(state='progress', summary=...)` 汇报你当前的进度与下一步。",
+        buildOutputLanguageReminder(outputLanguage),
+      ].join("\n"),
+    );
+    const timeoutPromise = new Promise<"__probe_timeout__">((resolve) => {
+      probeTimer = setTimeout(() => resolve("__probe_timeout__"), 5_000);
+      probeTimer.unref?.();
+    });
+    const outcome = await Promise.race([promptPromise, timeoutPromise]);
+    if (outcome === "__probe_timeout__") {
+      // Suppress unhandled rejection from late-settling promptPromise
+      void promptPromise.catch(() => undefined);
+      const latest = host.engine.getTicket(ticketId);
+      const ended = !latest || TERMINAL_STATUSES_FOR_PROBE.has(latest.status) || latest.endedAt != null;
+      return {
+        asked: false,
+        reason: ended ? "session_already_ended" : "worker_turn_busy",
+        detail: ended
+          ? "Worker session ended during status check"
+          : "Worker is actively executing; skipped blocking status probe",
+        latestReportAvailable: Boolean(latest?.latestReport),
+      };
+    }
+    return {
+      asked: true,
+      detail: "Status request sent to worker",
+      latestReportAvailable: hasLatestReport,
+    };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    const errCode = (err as { code?: unknown } | null)?.code;
+    const isEndedStream =
+      errCode === "ERR_STREAM_WRITE_AFTER_END" ||
+      errCode === "ACP_SESSION_ENDED" ||
+      /write after end|ERR_STREAM_WRITE_AFTER_END|ACP_SESSION_ENDED|not active|stdin unavailable|destroyed/i.test(
+        errMsg,
+      );
+    const latest = host.engine.getTicket(ticketId);
+    if (isEndedStream || !latest || TERMINAL_STATUSES_FOR_PROBE.has(latest.status) || latest.endedAt != null) {
+      return {
+        asked: false,
+        reason: "session_already_ended",
+        detail: "Worker session already ended",
+        latestReportAvailable: Boolean(latest?.latestReport ?? ticket.latestReport),
+      };
+    }
+    return {
+      asked: false,
+      reason: "probe_failed",
+      detail: redactSensitiveText(errMsg).slice(0, 200),
+      latestReportAvailable: Boolean(latest.latestReport),
+    };
+  } finally {
+    if (probeTimer) clearTimeout(probeTimer);
+  }
 }
 
 export function getWorkerLiveActivity(
@@ -1088,6 +1294,60 @@ export async function handleLaunchAssignmentEffect(
     return;
   }
 
+  const existingTrace = host.state.ticketTraceContext.get(ticket.id);
+  const ambientTrace = getCurrentDiagContext();
+  const workerTraceId =
+    existingTrace?.traceId ?? ambientTrace?.traceId ?? createTraceId();
+  const workerRootSpanId = existingTrace?.rootSpanId ?? ambientTrace?.spanId;
+  const workerWorkItemId =
+    existingTrace?.workItemId ?? ticket.itemId ?? undefined;
+  host.state.ticketTraceContext.set(ticket.id, {
+    traceId: workerTraceId,
+    ...(workerRootSpanId ? { rootSpanId: workerRootSpanId } : {}),
+    ...(workerWorkItemId ? { workItemId: workerWorkItemId } : {}),
+  });
+
+  return await runWithDiagContext(
+    {
+      traceId: workerTraceId,
+      ...(workerRootSpanId ? { spanId: workerRootSpanId } : {}),
+      projectId: ticket.projectId,
+      ticketId: ticket.id,
+      ...(workerWorkItemId ? { workItemId: workerWorkItemId } : {}),
+    },
+    async () => {
+  // Event-driven fast-path serial lease gate BEFORE checking_environment / preflight / planWorkspaceMode
+  // Prevents phase ping-pong and redundant WS broadcasts while waiting for a project's serial_shared holder.
+  const fastProject = host.deps.projectService.requireProjectById(ticket.projectId);
+  const fastLeaseHolder = host.state.serialSharedLeases.get(ticket.projectId);
+  if (fastLeaseHolder && fastLeaseHolder !== ticket.id) {
+    const holderTicket = host.engine.getTicket(fastLeaseHolder);
+    const holderIsStale =
+      !holderTicket ||
+      holderTicket.archivedAt !== null ||
+      holderTicket.endedAt != null ||
+      TERMINAL_STATUSES_FOR_PROBE.has(holderTicket.status);
+    if (holderIsStale) {
+      host.releaseSerialSharedLease(ticket.projectId, fastLeaseHolder);
+    } else {
+      const fastUnityExclusive =
+        fastProject.engineType === "unity" && requiresUnityEditorExclusiveSerial(ticket);
+      const fastReadOnlyCandidate =
+        !fastUnityExclusive &&
+        (ticket.accessMode === "readonly" ||
+          ticket.requestedWorkspaceMode === "shared_readonly" ||
+          isParallelResearchTicket(ticket));
+      if (!fastReadOnlyCandidate) {
+        deferForSerialSharedLease(
+          host,
+          ticket,
+          assignment.id,
+          `serial_shared lease held by ${fastLeaseHolder}`,
+        );
+      }
+    }
+  }
+
   // 1. Emit checking_environment immediately (before any worktree or snapshot!)
   host.telemetryTracker.transitionPhase(ticket.id, "checking_environment", {
     projectId: ticket.projectId,
@@ -1381,12 +1641,14 @@ export async function handleLaunchAssignmentEffect(
   if (explicitSerial) {
     const leaseHolder = host.state.serialSharedLeases.get(ticket.projectId);
     if (leaseHolder && leaseHolder !== ticket.id) {
-      host.telemetryTracker.transitionPhase(ticket.id, "waiting_executor", {
-        projectId: ticket.projectId,
-        waitingReason: `serial_shared lease held by ${leaseHolder}`,
-      });
-      throw new EffectLaterError(300, `serial_shared lease held by ${leaseHolder}`);
+      deferForSerialSharedLease(
+        host,
+        ticket,
+        assignment.id,
+        `serial_shared lease held by ${leaseHolder}`,
+      );
     }
+    removeSerialLeaseWaiter(host, ticket.projectId, ticket.id);
     host.state.serialSharedLeases.set(ticket.projectId, ticket.id);
     acquiredSerialLease = true;
   }
@@ -1414,12 +1676,10 @@ export async function handleLaunchAssignmentEffect(
     if (effectiveMode === "serial_shared" && !runAsConcurrentReadOnly) {
       const leaseHolder = host.state.serialSharedLeases.get(ticket.projectId);
       if (leaseHolder && leaseHolder !== ticket.id) {
-        host.telemetryTracker.transitionPhase(ticket.id, "waiting_executor", {
-          projectId: ticket.projectId,
-          waitingReason: `serial_shared lease held by ${leaseHolder}`,
-        });
-        throw new EffectLaterError(
-          300,
+        deferForSerialSharedLease(
+          host,
+          ticket,
+          assignment.id,
           `serial_shared lease held by ${leaseHolder}`,
         );
       }
@@ -1433,20 +1693,21 @@ export async function handleLaunchAssignmentEffect(
             !host.state.concurrentReadOnlyTickets.has(other.id),
         );
       if (otherRunning) {
-        host.telemetryTracker.transitionPhase(ticket.id, "waiting_executor", {
-          projectId: ticket.projectId,
-          waitingReason: `serial_shared busy (${otherRunning.id})`,
-        });
-        throw new EffectLaterError(
-          300,
+        deferForSerialSharedLease(
+          host,
+          ticket,
+          assignment.id,
           `serial_shared busy (${otherRunning.id})`,
         );
       }
+      removeSerialLeaseWaiter(host, ticket.projectId, ticket.id);
       host.state.serialSharedLeases.set(ticket.projectId, ticket.id);
       acquiredSerialLease = true;
     } else if (acquiredSerialLease) {
       host.releaseSerialSharedLease(ticket.projectId, ticket.id);
       acquiredSerialLease = false;
+    } else {
+      removeSerialLeaseWaiter(host, ticket.projectId, ticket.id);
     }
 
     if (
@@ -1950,6 +2211,9 @@ export async function handleLaunchAssignmentEffect(
         ticketId: refreshedTicket.id,
         assignmentId: assignment.id,
         allowedWorkspaceRoot: workerCwd,
+        workItemId: refreshedTicket.itemId ?? workerWorkItemId ?? null,
+        traceId: workerTraceId,
+        ...(workerRootSpanId ? { rootSpanId: workerRootSpanId } : {}),
       });
     }
     const mcpHttpUrl = host.mcpGateway.getHttpMcpUrl(workerToken);
@@ -2043,7 +2307,10 @@ export async function handleLaunchAssignmentEffect(
     };
 
     const workerPluginServers =
-      host.mcpGateway.listAvailablePluginMcpServersForRole("worker");
+      host.mcpGateway.listAvailablePluginMcpServersForRole("worker", {
+        projectId: refreshedTicket.projectId,
+        engineType: project.engineType,
+      });
     const injectedWorkerToolNames = buildWorkerToolsForSession(host.engine, {
       token: workerToken,
       role: "worker",
@@ -2178,6 +2445,9 @@ export async function handleLaunchAssignmentEffect(
           ticketId: refreshedTicket.id,
           assignmentId: assignment.id,
           allowedWorkspaceRoot: workerCwd,
+          workItemId: refreshedTicket.itemId ?? workerWorkItemId ?? null,
+          traceId: workerTraceId,
+          ...(workerRootSpanId ? { rootSpanId: workerRootSpanId } : {}),
         });
       }
     }
@@ -2206,6 +2476,7 @@ export async function handleLaunchAssignmentEffect(
       });
       handle = await host.driver.startSession({
         projectId: refreshedTicket.projectId,
+        engineType: project.engineType,
         role: "worker",
         providerId: refreshedTicket.providerId,
         modelId: refreshedTicket.modelId,
@@ -2782,6 +3053,8 @@ export async function handleLaunchAssignmentEffect(
       host.releaseSerialSharedLease(ticket.projectId, ticket.id);
     }
   }
+    },
+  );
 }
 
 export async function handleDeliverInputEffect(
@@ -3942,24 +4215,14 @@ export async function hibernateWaitingWorker(
 
 export function releaseSerialSharedLease(
   host: OrchestratorHost,
-  projectId: string, ticketId: string): void {
+  projectId: string,
+  ticketId: string,
+): void {
   if (host.state.serialSharedLeases.get(projectId) !== ticketId) {
     return;
   }
   host.state.serialSharedLeases.delete(projectId);
-  host.effects.rescheduleMatchingDueNow(
-    "launch_assignment",
-    (p, meta) =>
-      p.projectId === projectId &&
-      Boolean(meta.lastError?.startsWith("serial_shared")),
-  );
-  host.effects.rescheduleMatchingDueNow(
-    "merge_ticket",
-    (p, meta) =>
-      p.projectId === projectId &&
-      Boolean(meta.lastError?.startsWith("Waiting for active serial_shared")),
-  );
-  host.effects.kick();
+  onSerialLeaseReleased(host, projectId);
 }
 
 function parseWatchdogEnvMs(raw: string | undefined): number | null {

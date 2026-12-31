@@ -1435,7 +1435,7 @@ export class MemberReadContextGateway {
         })();
         triggerSummary = clampSummaryChars(`ticket:${ticketTitle || input.triggerTicketId}`, summaryCap);
         triggerSectionText = [
-          `## 唤醒工单结果回流（按引用传参，需全文报告请调 org_read_task_report）`,
+          `## 唤醒工单结果回流（按引用传参，需全文报告请调 org_report_read）`,
           `ticket=${input.triggerTicketId} status=${String(ticket.status)} title=${ticketTitle}`,
           reportSummary ? `摘要: ${reportSummary}` : "",
           verificationSection,
@@ -1456,9 +1456,9 @@ export class MemberReadContextGateway {
       if (item) {
         const titleRef = clampSummaryChars(item.title, summaryCap);
         const doneRef = clampSummaryChars(item.doneMeans || "（未填）", summaryCap);
-        triggerSummary = clampSummaryChars(`item:${item.number} ${item.title}`, summaryCap);
-        triggerSectionText = `## 唤醒 Work Item（按引用传参，需详情请调 org_get_work_item）\nitem:${item.number} (id=${item.id}) [${item.status}] ${titleRef}\n完成意味着: ${doneRef}`;
-        contextRefs.push({ kind: "work_item", id: item.id, label: `item:${item.number}` });
+        triggerSummary = clampSummaryChars(`WI-${item.number} ${item.title}`, summaryCap);
+        triggerSectionText = `## 唤醒 Work Item（按引用传参，需详情请调 org_item_show）\nWI-${item.number} (id=${item.id}) [${item.status}] ${titleRef}\n完成意味着: ${doneRef}`;
+        contextRefs.push({ kind: "work_item", id: item.id, label: `WI-${item.number}` });
         liveContextSources.push("work_item");
       }
     } else if (input.triggerTicketId) {
@@ -1470,7 +1470,7 @@ export class MemberReadContextGateway {
         : "";
       triggerSummary = clampSummaryChars(`ticket:${ticketTitle || input.triggerTicketId}`, summaryCap);
       triggerSectionText = [
-        `## 唤醒工单结果回流（按引用传参，需全文报告请调 org_read_task_report）`,
+        `## 唤醒工单结果回流（按引用传参，需全文报告请调 org_report_read）`,
         `ticket=${input.triggerTicketId} status=${String(ticket.status)} title=${ticketTitle}`,
         reportSummary ? `摘要: ${reportSummary}` : "",
       ]
@@ -1645,15 +1645,15 @@ export class MemberReadContextGateway {
       activeItemCount = activeItems.length;
       if (activeItems.length > 0) {
         sections.push(
-          `## 当前活跃 Work Items 摘要（按引用传参，需详情请调 org_get_work_item）\n${activeItems
+          `## 当前活跃 Work Items 摘要（按引用传参，需详情请调 org_item_show）\n${activeItems
             .map(
               (w) =>
-                `- item:${w.number} [${w.status}] ${clampSummaryChars(w.title, summaryCap)}${w.assigneeMemberId ? ` (认领:${w.assigneeMemberId})` : " (待认领)"}`,
+                `- WI-${w.number} (id=${w.id}) [${w.status}] ${clampSummaryChars(w.title, summaryCap)}${w.assigneeMemberId ? ` (认领:${w.assigneeMemberId})` : " (待认领)"}`,
             )
             .join("\n")}`,
         );
         for (const w of activeItems.slice(0, 5)) {
-          contextRefs.push({ kind: "work_item", id: w.id, label: `item:${w.number}` });
+          contextRefs.push({ kind: "work_item", id: w.id, label: `WI-${w.number}` });
         }
         if (!liveContextSources.includes("work_item")) {
           liveContextSources.push("work_items");

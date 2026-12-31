@@ -53,6 +53,8 @@ import {
   mapLegacyWorkspaceMode,
   normalizeDocPathKey,
   normalizeTaskReportType,
+  normalizeWorkItemPriority,
+  projectWorkItemInitialStateFromTicketStatus,
   redactSensitiveText,
   rollupWorkItemProgress,
   validateWorkItemTransition,
@@ -322,6 +324,7 @@ export function sanitizeWorkItemDescriptionMd(raw: string): string {
     )
     .replace(/[（(]\s*(?:(?:来源消息|触发消息|参见|见)[:：]?\s*)?(?:msg=)?`?omsg-[a-z0-9-]+`?\s*[)）]/gi, "")
     .replace(/\[\s*(?:msg=)?`?omsg-[a-z0-9-]+`?\s*\]/gi, "")
+    .replace(/\[探索方案\s+[^\]]*展开工单[^\]]*\]\s*/g, "")
     .replace(/(?:来源消息|触发消息)[:：]\s*`?omsg-[a-z0-9-]+`?/gi, "")
     .replace(/\bmsg=omsg-[a-z0-9-]+\b/gi, "")
     .replace(/`?\bomsg-[a-z0-9-]+\b`?/gi, "")
@@ -1250,10 +1253,33 @@ export class WorkItemService {
     }
   }
 
+  /**
+   * Resolves canonical `wi-...` ID or human-readable short references
+   * (`item:<n>`, `WI-<n>`, `#<n>`, `<n>`) strictly within `projectId`.
+   */
+  public resolveWorkItemRef(projectId: string, ref: string): string | null {
+    const clean = ref.trim();
+    if (!clean) return null;
+    const direct = this.db
+      .prepare("SELECT id FROM work_items WHERE id = ? AND project_id = ? LIMIT 1")
+      .get(clean, projectId) as { id: string } | undefined;
+    if (direct) return direct.id;
+    const match = /^(?:item:|wi-|#)?(\d+)$/i.exec(clean);
+    if (!match) return null;
+    const num = Number(match[1]);
+    if (!Number.isInteger(num) || num <= 0) return null;
+    const byNum = this.db
+      .prepare("SELECT id FROM work_items WHERE project_id = ? AND number = ? LIMIT 1")
+      .get(projectId, num) as { id: string } | undefined;
+    return byNum?.id ?? null;
+  }
+
   private getRow(projectId: string, itemId: string): WorkItemRow | undefined {
+    const resolvedId = this.resolveWorkItemRef(projectId, itemId);
+    if (!resolvedId) return undefined;
     return this.db
       .prepare("SELECT * FROM work_items WHERE id = ? AND project_id = ? LIMIT 1")
-      .get(itemId, projectId) as WorkItemRow | undefined;
+      .get(resolvedId, projectId) as WorkItemRow | undefined;
   }
 
   private recordEvent(
@@ -1548,6 +1574,7 @@ export class WorkItemService {
       getDiffFiles?: (ticketId: string) => TaskReportDiffFilesResponse | null;
     },
   ): WorkItemDetail {
+    itemId = this.resolveWorkItemRef(projectId, itemId) ?? itemId;
     const item = assertFound(
       this.getWorkItem(projectId, itemId) ?? undefined,
       `Work item '${itemId}' not found`,
@@ -2412,6 +2439,7 @@ export class WorkItemService {
     input: unknown,
     actor: WorkItemActor = {},
   ): WorkItem {
+    itemId = this.resolveWorkItemRef(projectId, itemId) ?? itemId;
     const rawNotify =
       typeof (input as { notifyAssignee?: unknown } | null)?.notifyAssignee === "boolean"
         ? (input as { notifyAssignee: boolean }).notifyAssignee
@@ -2511,13 +2539,12 @@ export class WorkItemService {
         });
         getDefaultLocalDiagnosticLogger().logDebug({
           domain: "work_item",
-          event: "work_item.status_changed",
+          event: "work_item.progress_updated",
           projectId,
           workItemId: itemId,
           memberId: actor.memberId ?? undefined,
           payload: {
-            from: existing.status,
-            to: existing.status,
+            status: existing.status,
             fromProgress: existing.progress_pct,
             toProgress: data.progressPct,
             actorMemberId: actor.memberId ?? null,
@@ -2543,6 +2570,7 @@ export class WorkItemService {
     input: unknown,
     actor: WorkItemActor,
   ): WorkItem {
+    itemId = this.resolveWorkItemRef(projectId, itemId) ?? itemId;
     const data = parseWithSchema(ClaimWorkItemInputSchema, input, "INVALID_CLAIM_INPUT");
     const claimantId = data.memberId ?? actor.memberId;
     if (!claimantId) {
@@ -2678,6 +2706,7 @@ export class WorkItemService {
     input: TransitionWorkItemInput,
     actor: WorkItemActor = {},
   ): WorkItem {
+    itemId = this.resolveWorkItemRef(projectId, itemId) ?? itemId;
     this.assertCanMutateWorkItemStatus(actor, "transitionWorkItem");
     const data = parseWithSchema(
       TransitionWorkItemInputSchema,
@@ -2819,24 +2848,42 @@ export class WorkItemService {
         ...(nextLifecycleStage === "reviewing" ? { action: "submit_for_review" } : {}),
         force: data.force === true,
       });
-      getDefaultLocalDiagnosticLogger().logInfo({
-        domain: "work_item",
-        event: "work_item.status_changed",
-        projectId,
-        workItemId: itemId,
-        memberId: actor.memberId ?? undefined,
-        payload: {
-          from: existing.status,
-          to: data.toStatus,
-          fromStage: existing.lifecycle_stage ?? null,
-          toStage: nextLifecycleStage,
-          fromProgress: existing.progress_pct,
-          toProgress: progressPct,
-          actorMemberId: actor.memberId ?? null,
-          actorUserId: actor.userId ?? null,
-          triggerSource: "transition",
-        },
-      });
+      if (existing.status !== data.toStatus) {
+        getDefaultLocalDiagnosticLogger().logInfo({
+          domain: "work_item",
+          event: "work_item.status_changed",
+          projectId,
+          workItemId: itemId,
+          memberId: actor.memberId ?? undefined,
+          payload: {
+            from: existing.status,
+            to: data.toStatus,
+            fromStage: existing.lifecycle_stage ?? null,
+            toStage: nextLifecycleStage,
+            fromProgress: existing.progress_pct,
+            toProgress: progressPct,
+            actorMemberId: actor.memberId ?? null,
+            actorUserId: actor.userId ?? null,
+            triggerSource: "transition",
+          },
+        });
+      } else if ((existing.lifecycle_stage ?? null) !== (nextLifecycleStage ?? null)) {
+        getDefaultLocalDiagnosticLogger().logInfo({
+          domain: "work_item",
+          event: "work_item.stage_changed",
+          projectId,
+          workItemId: itemId,
+          memberId: actor.memberId ?? undefined,
+          payload: {
+            status: existing.status,
+            fromStage: existing.lifecycle_stage ?? null,
+            toStage: nextLifecycleStage,
+            actorMemberId: actor.memberId ?? null,
+            actorUserId: actor.userId ?? null,
+            triggerSource: "transition",
+          },
+        });
+      }
     })();
     const updated = this.emitUpdated(projectId, itemId);
     if (data.toStatus === "done" || data.toStatus === "canceled") {
@@ -2864,6 +2911,7 @@ export class WorkItemService {
     },
     actor: WorkItemActor = {},
   ): WorkItem {
+    itemId = this.resolveWorkItemRef(projectId, itemId) ?? itemId;
     this.assertCanMutateWorkItemStatus(actor, "submitWorkItemForReview");
     if (!actor.memberId && !actor.userId) {
       throw new ServiceError(
@@ -2942,22 +2990,40 @@ export class WorkItemService {
         lifecycleStage: "reviewing",
         reportTaskId: data.reportTaskId ?? null,
       });
-      getDefaultLocalDiagnosticLogger().logInfo({
-        domain: "work_item",
-        event: "work_item.status_changed",
-        projectId,
-        workItemId: itemId,
-        memberId: actor.memberId ?? undefined,
-        payload: {
-          from: existing.status,
-          to: "in_progress",
-          fromStage: existing.lifecycle_stage ?? null,
-          toStage: "reviewing",
-          actorMemberId: actor.memberId ?? null,
-          actorUserId: actor.userId ?? null,
-          triggerSource: "submit_for_review",
-        },
-      });
+      if (existing.status !== "in_progress") {
+        getDefaultLocalDiagnosticLogger().logInfo({
+          domain: "work_item",
+          event: "work_item.status_changed",
+          projectId,
+          workItemId: itemId,
+          memberId: actor.memberId ?? undefined,
+          payload: {
+            from: existing.status,
+            to: "in_progress",
+            fromStage: existing.lifecycle_stage ?? null,
+            toStage: "reviewing",
+            actorMemberId: actor.memberId ?? null,
+            actorUserId: actor.userId ?? null,
+            triggerSource: "submit_for_review",
+          },
+        });
+      } else {
+        getDefaultLocalDiagnosticLogger().logInfo({
+          domain: "work_item",
+          event: "work_item.stage_changed",
+          projectId,
+          workItemId: itemId,
+          memberId: actor.memberId ?? undefined,
+          payload: {
+            status: existing.status,
+            fromStage: existing.lifecycle_stage ?? null,
+            toStage: "reviewing",
+            actorMemberId: actor.memberId ?? null,
+            actorUserId: actor.userId ?? null,
+            triggerSource: "submit_for_review",
+          },
+        });
+      }
     })();
     const updated = this.emitUpdated(projectId, itemId);
     this.maybeTriggerWorkItemSettled(updated, actor);
@@ -2982,6 +3048,7 @@ export class WorkItemService {
     },
     actor: WorkItemActor = {},
   ): WorkItem {
+    itemId = this.resolveWorkItemRef(projectId, itemId) ?? itemId;
     const actorInfo = this.assertCanMutateWorkItemStatus(actor, "completeWorkItem");
     if (!actor.memberId && !actor.userId) {
       throw new ServiceError(
@@ -3059,24 +3126,26 @@ export class WorkItemService {
         reviewPolicy,
         force: data.force === true,
       });
-      getDefaultLocalDiagnosticLogger().logInfo({
-        domain: "work_item",
-        event: "work_item.status_changed",
-        projectId,
-        workItemId: itemId,
-        memberId: actor.memberId ?? undefined,
-        payload: {
-          from: existing.status,
-          to: "done",
-          fromStage: existing.lifecycle_stage ?? null,
-          toStage: "completed",
-          fromProgress: existing.progress_pct,
-          toProgress: 100,
-          actorMemberId: actor.memberId ?? null,
-          actorUserId: actor.userId ?? null,
-          triggerSource: "complete",
-        },
-      });
+      if (existing.status !== "done") {
+        getDefaultLocalDiagnosticLogger().logInfo({
+          domain: "work_item",
+          event: "work_item.status_changed",
+          projectId,
+          workItemId: itemId,
+          memberId: actor.memberId ?? undefined,
+          payload: {
+            from: existing.status,
+            to: "done",
+            fromStage: existing.lifecycle_stage ?? null,
+            toStage: "completed",
+            fromProgress: existing.progress_pct,
+            toProgress: 100,
+            actorMemberId: actor.memberId ?? null,
+            actorUserId: actor.userId ?? null,
+            triggerSource: "complete",
+          },
+        });
+      }
     })();
     const updated = this.emitUpdated(projectId, itemId);
     this.options.onWorkItemClosed?.(updated);
@@ -3123,6 +3192,7 @@ export class WorkItemService {
     actor: WorkItemActor = {},
     meta?: { guardrailFallback?: boolean },
   ): WorkItem {
+    itemId = this.resolveWorkItemRef(projectId, itemId) ?? itemId;
     const data = parseWithSchema(AskHumanWorkItemInputSchema, input, "INVALID_ASK_INPUT");
     const targetMemberId = this.db.transaction(() => {
       const existing = assertFound(
@@ -3172,21 +3242,23 @@ export class WorkItemService {
         options: data.options,
         ...(meta?.guardrailFallback ? { guardrailFallback: true } : {}),
       });
-      getDefaultLocalDiagnosticLogger().logInfo({
-        domain: "work_item",
-        event: "work_item.status_changed",
-        projectId,
-        workItemId: itemId,
-        memberId: actor.memberId ?? undefined,
-        payload: {
-          from: existing.status,
-          to: "needs_you",
-          actorMemberId: actor.memberId ?? null,
-          actorUserId: actor.userId ?? null,
-          needsYouMemberId: nextTargetMemberId,
-          triggerSource: "ask_human",
-        },
-      });
+      if (existing.status !== "needs_you") {
+        getDefaultLocalDiagnosticLogger().logInfo({
+          domain: "work_item",
+          event: "work_item.status_changed",
+          projectId,
+          workItemId: itemId,
+          memberId: actor.memberId ?? undefined,
+          payload: {
+            from: existing.status,
+            to: "needs_you",
+            actorMemberId: actor.memberId ?? null,
+            actorUserId: actor.userId ?? null,
+            needsYouMemberId: nextTargetMemberId,
+            triggerSource: "ask_human",
+          },
+        });
+      }
       return nextTargetMemberId;
     })();
     this.notifyMemberInbox(targetMemberId);
@@ -3457,6 +3529,7 @@ export class WorkItemService {
   }
 
   addComment(projectId: string, itemId: string, bodyMd: string, actor: WorkItemActor): WorkItemEvent {
+    itemId = this.resolveWorkItemRef(projectId, itemId) ?? itemId;
     assertFound(this.getRow(projectId, itemId), `Work item '${itemId}' not found`, "WORK_ITEM_NOT_FOUND");
     const clean = bodyMd.trim();
     if (!clean) {
@@ -3475,6 +3548,7 @@ export class WorkItemService {
     meta: Record<string, unknown> = {},
     actor: WorkItemActor = {},
   ): WorkItemLink {
+    itemId = this.resolveWorkItemRef(projectId, itemId) ?? itemId;
     assertFound(this.getRow(projectId, itemId), `Work item '${itemId}' not found`, "WORK_ITEM_NOT_FOUND");
     const id = newId("wil");
     const now = Date.now();
@@ -4201,6 +4275,7 @@ export class WorkItemService {
     taskType?: string | null;
     reviewPolicy?: WorkItemReviewPolicy;
     source?: string;
+    ticketStatus?: string | null;
   }): WorkItem {
     const resolvedOwner =
       input.ownerMemberId?.trim() ||
@@ -4243,6 +4318,23 @@ export class WorkItemService {
             : input.taskType === "docs_ops"
               ? "ops"
               : "task";
+    const effectiveTicketStatus =
+      input.ticketStatus ??
+      (() => {
+        try {
+          const row = this.db
+            .prepare("SELECT status FROM scheduling_tickets WHERE id = ? AND project_id = ? LIMIT 1")
+            .get(input.ticketId, input.projectId) as { status?: string | null } | undefined;
+          return row?.status ?? null;
+        } catch {
+          return null;
+        }
+      })();
+    const projectedState = projectWorkItemInitialStateFromTicketStatus(effectiveTicketStatus);
+    const normalizedTicketStatus = String(effectiveTicketStatus ?? "").trim().toLowerCase();
+    const isWaitingDeps =
+      normalizedTicketStatus === "waiting_deps" ||
+      normalizedTicketStatus === "waiting_dependencies";
     const sourceMeta = { source: input.source ?? "bot_dispatch" };
 
     const targetItemId = this.db.transaction(() => {
@@ -4306,8 +4398,13 @@ export class WorkItemService {
           ? resolvedRequester
           : existingItem.requester_member_id;
         const shouldAutoProgress =
-          existingItem.progress_pct === 0 && existingItem.progress_mode === "manual";
-        if (existingItem.status === "planned" || existingItem.lifecycle_stage === "backlog") {
+          !isWaitingDeps &&
+          existingItem.progress_pct === 0 &&
+          existingItem.progress_mode === "manual";
+        if (
+          projectedState.isActivelyRunning &&
+          (existingItem.status === "planned" || existingItem.lifecycle_stage === "backlog")
+        ) {
           this.db
             .prepare(
               `UPDATE work_items
@@ -4397,11 +4494,11 @@ export class WorkItemService {
              ?, ?, ?, NULL, ?, NULL,
              ?, ?, NULL,
              ?, ?, '', ?,
-             'in_progress', 'executing', ?,
+             ?, ?, ?,
              'p2', '[]', '',
              ?, NULL, NULL,
              ?, NULL,
-             ?, 0, 10, 'auto_tickets',
+             ?, 0, ?, 'auto_tickets',
              1, ?, ?
            )`,
         )
@@ -4415,10 +4512,13 @@ export class WorkItemService {
           input.title.trim() || input.ticketId,
           sanitizeWorkItemDescriptionMd(input.mandate ?? ""),
           itemType,
+          projectedState.status,
+          projectedState.lifecycleStage,
           reviewPolicy,
           resolvedOwner,
           resolvedRequester,
-          now,
+          projectedState.isActivelyRunning ? now : null,
+          projectedState.progressPct,
           now,
           now,
         );
@@ -4444,8 +4544,8 @@ export class WorkItemService {
         source: input.source ?? "bot_dispatch",
         ticketId: input.ticketId,
         itemType,
-        status: "in_progress",
-        lifecycleStage: "executing",
+        status: projectedState.status,
+        lifecycleStage: projectedState.lifecycleStage,
         reviewPolicy,
         ownerMemberId: resolvedOwner,
         requesterMemberId: resolvedRequester,
@@ -4460,8 +4560,8 @@ export class WorkItemService {
         memberId: resolvedInitiator ?? undefined,
         payload: {
           title: input.title,
-          status: "in_progress",
-          lifecycleStage: "executing",
+          status: projectedState.status,
+          lifecycleStage: projectedState.lifecycleStage,
           source: input.source ?? "bot_dispatch",
         },
       });
@@ -4860,7 +4960,32 @@ export class WorkItemService {
       this.db.transaction(() => {
         const row = this.getRow(tRow.project_id, itemId);
         if (!row || row.archived_at !== null) return;
-        if (
+        if (isActivelyWorking && row.status === "planned") {
+          this.db
+            .prepare(
+              `UPDATE work_items
+               SET status = 'in_progress',
+                   lifecycle_stage = 'executing',
+                   actual_start_at = COALESCE(actual_start_at, ?),
+                   progress_pct = CASE WHEN progress_pct < 10 THEN 10 ELSE progress_pct END
+               WHERE id = ? AND project_id = ?`,
+            )
+            .run(now, itemId, tRow.project_id);
+          getDefaultLocalDiagnosticLogger().logInfo({
+            domain: "work_item",
+            event: "work_item.status_changed",
+            projectId: tRow.project_id,
+            workItemId: itemId,
+            ticketId,
+            payload: {
+              from: "planned",
+              to: "in_progress",
+              fromStage: row.lifecycle_stage ?? null,
+              toStage: "executing",
+              triggerSource: "ticket_started",
+            },
+          });
+        } else if (
           isActivelyWorking &&
           row.actual_start_at === null &&
           row.status !== "done" &&

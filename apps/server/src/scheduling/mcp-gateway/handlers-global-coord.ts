@@ -1,9 +1,12 @@
 import {
   DEFAULT_OUTPUT_LANGUAGE,
   FileAccessModeSchema,
+  GlobalCoordAddProjectMemberArgsSchema,
+  GlobalCoordBootstrapTeamArgsSchema,
   GlobalCoordCreateProjectArgsSchema,
   GlobalCoordGetTicketReportArgsSchema,
   GlobalCoordListCapabilitiesArgsSchema,
+  GlobalCoordListMemberTemplatesArgsSchema,
   GlobalCoordReadHistoryArgsSchema,
   GlobalCoordRequestStatusArgsSchema,
   GlobalCoordRetryTicketArgsSchema,
@@ -543,5 +546,74 @@ export const GLOBAL_COORD_TOOL_HANDLERS: Record<string, McpToolHandler> = {
           ok: true,
           nextStep: "回复已送达制作人，请立即结束本轮，无需重复输出多余文本",
         };
+      },
+
+      "global_coord_list_member_templates": async (ctx, session, rawArgs) => {
+        const parsed = GlobalCoordListMemberTemplatesArgsSchema.parse(
+          stripNullAndBlankOptionalProps(rawArgs, ["projectId", "kind", "category"]),
+        );
+        if (parsed.projectId) {
+          ctx.assertProjectAllowed(session, parsed.projectId);
+        }
+        if (!ctx.callbacks.onGlobalCoordListMemberTemplates) {
+          throw new Error("Global member templates callback is not configured");
+        }
+        return ctx.callbacks.onGlobalCoordListMemberTemplates({
+          ...parsed,
+          allowedProjectIds: session.allowedProjectIds ?? null,
+        });
+      },
+
+      "global_coord_add_project_member": async (ctx, session, rawArgs) => {
+        if (session.canManageProjects === false) {
+          throw new Error("Permission 'project_manage' required to add project members");
+        }
+        const parsed = GlobalCoordAddProjectMemberArgsSchema.parse(
+          stripNullAndBlankOptionalProps(rawArgs, [
+            "displayName",
+            "title",
+            "orgRole",
+            "reportsToMemberId",
+          ]),
+        );
+        ctx.assertProjectAllowed(session, parsed.projectId);
+        if (
+          ctx.callbacks.onGlobalCoordProjectExists &&
+          !ctx.callbacks.onGlobalCoordProjectExists(parsed.projectId)
+        ) {
+          throw new Error(`Project '${parsed.projectId}' not found`);
+        }
+        if (!ctx.callbacks.onGlobalCoordAddProjectMember) {
+          throw new Error("Global add project member callback is not configured");
+        }
+        return ctx.callbacks.onGlobalCoordAddProjectMember({
+          ...parsed,
+          authorUserId: session.authorUserId ?? null,
+          allowedProjectIds: session.allowedProjectIds ?? null,
+        });
+      },
+
+      "global_coord_bootstrap_team": async (ctx, session, rawArgs) => {
+        if (session.canManageProjects === false) {
+          throw new Error("Permission 'project_manage' required to bootstrap project team");
+        }
+        const parsed = GlobalCoordBootstrapTeamArgsSchema.parse(
+          stripNullAndBlankOptionalProps(rawArgs, ["orgTemplateSlug"]),
+        );
+        ctx.assertProjectAllowed(session, parsed.projectId);
+        if (
+          ctx.callbacks.onGlobalCoordProjectExists &&
+          !ctx.callbacks.onGlobalCoordProjectExists(parsed.projectId)
+        ) {
+          throw new Error(`Project '${parsed.projectId}' not found`);
+        }
+        if (!ctx.callbacks.onGlobalCoordBootstrapTeam) {
+          throw new Error("Global bootstrap team callback is not configured");
+        }
+        return ctx.callbacks.onGlobalCoordBootstrapTeam({
+          ...parsed,
+          authorUserId: session.authorUserId ?? null,
+          allowedProjectIds: session.allowedProjectIds ?? null,
+        });
       },
 };

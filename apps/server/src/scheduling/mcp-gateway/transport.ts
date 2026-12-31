@@ -12,6 +12,7 @@ import { ServiceError } from "../../services/json-helpers.js";
 import {
   getDefaultLocalDiagnosticLogger,
   redactSensitiveValue,
+  runWithDiagContext,
 } from "../../diagnostics/index.js";
 import type { SessionRole } from "../runtime-driver.js";
 import {
@@ -456,6 +457,27 @@ async function handleAgentCliRpcRequest(
       );
       return;
     }
+    if (
+      provider.engineTypes &&
+      provider.engineTypes.length > 0 &&
+      tokenRecord.projectId &&
+      state.deps.resolveProjectEngineType
+    ) {
+      const projEngine = state.deps.resolveProjectEngineType(tokenRecord.projectId);
+      if (projEngine && !provider.engineTypes.includes(projEngine)) {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            ok: false,
+            error: {
+              code: "PLUGIN_ENGINE_MISMATCH",
+              message: `Agent CLI provider '${routeName}' is not applicable to engine '${projEngine}'`,
+            },
+          }),
+        );
+        return;
+      }
+    }
     if (!provider.isPluginActive()) {
       res.writeHead(503, { "Content-Type": "application/json" });
       res.end(
@@ -569,6 +591,24 @@ async function handlePluginMcpRequest(
         }),
       );
       return;
+    }
+    if (
+      provider.engineTypes &&
+      provider.engineTypes.length > 0 &&
+      tokenRecord.projectId &&
+      state.deps.resolveProjectEngineType
+    ) {
+      const projEngine = state.deps.resolveProjectEngineType(tokenRecord.projectId);
+      if (projEngine && !provider.engineTypes.includes(projEngine)) {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            error: "PLUGIN_ENGINE_MISMATCH",
+            message: `Plugin '${pluginId}' MCP tools are not applicable to engine '${projEngine}'`,
+          }),
+        );
+        return;
+      }
     }
     if (!provider.isEnabled()) {
       res.writeHead(403, { "Content-Type": "application/json" });
@@ -734,11 +774,19 @@ async function handleJsonRpcMessage(
           : allowedBotToolNames
             ? BOT_TOOLS.filter((t) => allowedBotToolNames.has(t.name))
             : TOOLS_BY_ROLE[session.role];
+      const resolvedWorkItemId =
+        session.workItemId ??
+        (session.ticketId
+          ? (state.deps.engine.getTicket(session.ticketId)?.itemId ?? undefined)
+          : undefined);
       if (session.role === "worker") {
         getDefaultLocalDiagnosticLogger().logDebug({
           domain: "worker",
           event: "worker.tools_injected",
+          traceId: session.traceId ?? undefined,
+          parentSpanId: session.rootSpanId ?? undefined,
           projectId: session.projectId,
+          workItemId: resolvedWorkItemId,
           ticketId: session.ticketId,
           payload: {
             source: "mcp_tools_list",
@@ -781,14 +829,24 @@ async function handleJsonRpcMessage(
       const isWorkerCall = session.role === "worker";
       const isCoordCall =
         session.role === "coordinator" || session.role === "global_coordinator";
+      const resolvedWorkItemId =
+        session.workItemId ??
+        (session.ticketId
+          ? (state.deps.engine.getTicket(session.ticketId)?.itemId ?? undefined)
+          : undefined);
       const mcpToolSpan =
         isWorkerCall || isCoordCall
           ? getDefaultLocalDiagnosticLogger().startSpan({
               domain: isWorkerCall ? "worker" : "orchestrator",
               event: isWorkerCall ? "worker.tool_call" : "turn.tool_call",
               level: "debug",
+              traceId: session.traceId ?? undefined,
+              parentSpanId: session.rootSpanId ?? undefined,
               projectId: session.projectId,
+              workItemId: resolvedWorkItemId,
               ticketId: session.ticketId,
+              memberId: session.memberId,
+              turnId: session.botTurnId,
               payload: {
                 toolName,
                 role: session.role,
@@ -797,7 +855,18 @@ async function handleJsonRpcMessage(
             })
           : null;
       try {
-        const result = await state.executeTool(session, toolName, args);
+        const result = await runWithDiagContext(
+          {
+            traceId: mcpToolSpan?.traceId ?? session.traceId ?? undefined,
+            spanId: mcpToolSpan?.spanId ?? session.rootSpanId ?? undefined,
+            projectId: session.projectId,
+            workItemId: resolvedWorkItemId,
+            ticketId: session.ticketId,
+            memberId: session.memberId,
+            turnId: session.botTurnId,
+          },
+          () => state.executeTool(session, toolName, args),
+        );
         mcpToolSpan?.end({ payload: { toolName, status: "ok" } });
         return {
           jsonrpc: "2.0",

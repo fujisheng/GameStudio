@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { getCurrentDiagContext } from "../../diagnostics/index.js";
 import type Database from "better-sqlite3";
 import {
   COORDINATOR_ROLE_BOUNDARY_RULES,
@@ -531,6 +532,13 @@ return {
                   found.initiatorMemberId = defaultOwner;
                 }
                 found.sessionPurpose = resolvedPurpose;
+                const ambientTrace = getCurrentDiagContext();
+                if (ambientTrace?.traceId) {
+                  host.state.ticketTraceContext.set(found.id, {
+                    traceId: ambientTrace.traceId,
+                    rootSpanId: ambientTrace.spanId,
+                  });
+                }
                 host.state.orgHooks?.onTicketAccepted?.(found, {
                   onBehalfOfMemberId: defaultOwner,
                   originMessageId: found.originMessageId,
@@ -923,6 +931,13 @@ return {
                 if (!t.ownerMemberId && defaultOwner) t.ownerMemberId = defaultOwner;
                 if (!t.initiatorMemberId && defaultOwner) t.initiatorMemberId = defaultOwner;
                 t.sessionPurpose = resolvedPurpose;
+                const ambientTrace = getCurrentDiagContext();
+                if (ambientTrace?.traceId) {
+                  host.state.ticketTraceContext.set(t.id, {
+                    traceId: ambientTrace.traceId,
+                    rootSpanId: ambientTrace.spanId,
+                  });
+                }
                 let globalOriginThreadId: string | null = null;
                 let globalRequesterMemberId: string | null = null;
                 const globalMsgId = t.originGlobalMessageId ?? t.originMessageId ?? null;
@@ -1385,6 +1400,48 @@ return {
         },
         onGlobalCoordRequestStatus: async ({ ticketId }) => {
           return host.requestWorkerStatus(ticketId);
+        },
+        onGlobalCoordListMemberTemplates: ({ projectId, kind, category }) => {
+          if (!host.state.projectTeamOrchestrator) {
+            throw new Error("Project team orchestrator is not configured");
+          }
+          return host.state.projectTeamOrchestrator.listTemplates({
+            projectId,
+            kind,
+            category,
+          });
+        },
+        onGlobalCoordAddProjectMember: (input) => {
+          if (!host.state.projectTeamOrchestrator) {
+            throw new Error("Project team orchestrator is not configured");
+          }
+          const result = host.state.projectTeamOrchestrator.addProjectMember({
+            projectId: input.projectId,
+            templateIdOrSlug: input.templateIdOrSlug,
+            displayName: input.displayName,
+            title: input.title,
+            orgRole: input.orgRole,
+            reportsToMemberId: input.reportsToMemberId,
+            avatar: input.avatar,
+            authorUserId: input.authorUserId ?? null,
+          });
+          host.state.globalCoordTurnActed = true;
+          host.deps.onBroadcastDispatchUpdated?.(input.projectId);
+          return result;
+        },
+        onGlobalCoordBootstrapTeam: (input) => {
+          if (!host.state.projectTeamOrchestrator) {
+            throw new Error("Project team orchestrator is not configured");
+          }
+          const result = host.state.projectTeamOrchestrator.bootstrapTeam({
+            projectId: input.projectId,
+            orgTemplateSlug: input.orgTemplateSlug,
+            members: input.members,
+            authorUserId: input.authorUserId ?? null,
+          });
+          host.state.globalCoordTurnActed = true;
+          host.deps.onBroadcastDispatchUpdated?.(input.projectId);
+          return result;
         },
         onCoordRequestStatus: async ({ ticketId }) => {
           return host.requestWorkerStatus(ticketId);

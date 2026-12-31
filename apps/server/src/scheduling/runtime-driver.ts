@@ -185,6 +185,7 @@ export interface DiscoveredProviderInfo {
 
 export interface DriverStartSessionSpec {
   projectId: string;
+  engineType?: import("@gamestudio/protocol").ProjectEngineType;
   role: SessionRole;
   providerId: string;
   modelId?: string | null;
@@ -404,6 +405,7 @@ export interface AgentRuntimeDriver {
   ): Promise<DriverPromptResult>;
   cancelTurn(sessionId: string): Promise<void>;
   stopSession(sessionId: string): Promise<void>;
+  isSessionAlive?(sessionId: string): boolean;
   getProviderDescriptor?(providerId: string): {
     id: string;
     readOnlySandboxLevel?: ReadOnlySandboxLevel;
