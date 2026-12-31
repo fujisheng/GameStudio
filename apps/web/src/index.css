@@ -4313,7 +4313,7 @@ html[data-reduced-motion="true"] .gs-media-thumb {
 
 /* Dynamic & soft edge feathering for scrollable lists (zero clipping or layout shift) */
 .gs-scroll-feather {
-  --gs-feather-size: 16px;
+  --gs-feather-size: 20px;
 }
 
 .gs-scroll-feather[data-feather="bottom"] {

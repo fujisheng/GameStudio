@@ -500,6 +500,38 @@ function normalizeComparableText(raw: string): string {
 }
 
 const AUTO_PROGRESS_BODY_RE = /^(?:执行进度[：:]|已派发\s*\d+\s*项|来自工作室通用调度[：:])/;
+const AUTO_MERGE_BODY_RE = /^工单「.+?」已[\s\S]*?合入主干/;
+const NON_PREVIEWABLE_TASK_TYPES = new Set([
+  "docs",
+  "doc",
+  "copy",
+  "copywriting",
+  "frontend",
+  "backend",
+  "infra",
+  "refactor",
+  "chore",
+  "qa",
+  "ops",
+  "research",
+]);
+const NON_PREVIEWABLE_TITLE_RE = /(?:文案|文档|重构|前端|后端|工程|修复|治理|测试|单测|配置|脚本|规范|调研)/;
+const COMMIT_SHA_IN_TEXT_RE = /commit\s*`?([0-9a-f]{7,40})`?/i;
+
+function normalizeOutcomeTitleForDedup(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^(?:已合入主干|工单完成|任务完成|已完成|交付完成)[：:]\s*/, "")
+    .replace(/[「」『』"'`]/g, "")
+    .replace(/\s+/g, "")
+    .toLowerCase();
+}
+
+function extractCommitShaFromBody(body: string | null | undefined): string | null {
+  if (!body) return null;
+  const match = COMMIT_SHA_IN_TEXT_RE.exec(body);
+  return match?.[1] ?? null;
+}
 
 function isGuardrailAlertMessage(message: OrgMessage): boolean {
   const payload = (message.payload ?? {}) as Record<string, unknown>;
@@ -535,6 +567,14 @@ export function shouldSuppressMessageBodyForCard(message: OrgMessage): boolean {
 
   if (normalizedCardKind === "outcome_card" || normalizedCardKind === "mission_summary") {
     const cardSummary = readString(payload, ["summary", "summaryMd", "executiveSummary", "detailMd"]);
+    const hasMergeSha = Boolean(readString(payload, ["mergeCommitSha", "commitSha"]));
+    if (
+      normalizedCardKind === "outcome_card" &&
+      AUTO_MERGE_BODY_RE.test(trimmedBody) &&
+      (cardSummary || hasMergeSha)
+    ) {
+      return true;
+    }
     if (cardSummary) {
       const normBody = normalizeComparableText(trimmedBody);
       const normSummary = normalizeComparableText(cardSummary);
@@ -844,14 +884,48 @@ export function OrgMessageCard({
     ? (readFirstNumber(payload, ["changedFilesCount", "fileCount", "filesCount"]) ??
       (Array.isArray(payload.files) ? payload.files.length : null))
     : null;
-  const showOutcomePreviewAction =
-    hasMissionOutcomeCard &&
-    Boolean(
-      normalizedCardKind === "outcome_card" ||
-        payload.hasPreview === true ||
-        readString(payload, ["previewUrl"]) ||
-        onOpenPreview,
-    );
+  const outcomeCardTitle =
+    readString(payload, ["title", "missionTitle"]) ||
+    message.subject ||
+    (normalizedCardKind === "outcome_card" ? "成果验收卡" : "任务交付汇总");
+  const mergeCommitSha = hasMissionOutcomeCard
+    ? (readString(payload, ["mergeCommitSha", "commitSha"]) ??
+      extractCommitShaFromBody(message.bodyMd))
+    : null;
+  const mergeShortSha = mergeCommitSha ? mergeCommitSha.slice(0, 7) : null;
+  const currentProjectForPreview = studio?.projects?.find((p) => p.id === projectId) ?? null;
+  const outcomeTaskType = (readString(payload, ["taskType", "category"]) ?? "").toLowerCase();
+  const explicitPreviewUrl = readString(payload, ["previewUrl"]);
+  const showOutcomePreviewAction = (() => {
+    if (!hasMissionOutcomeCard) return false;
+    if (payload.hasPreview === false) return false;
+    if (payload.hasPreview === true || Boolean(explicitPreviewUrl)) return true;
+    if (currentProjectForPreview?.engineType === "custom") return false;
+    if (outcomeTaskType && NON_PREVIEWABLE_TASK_TYPES.has(outcomeTaskType)) return false;
+    if (
+      !currentProjectForPreview &&
+      NON_PREVIEWABLE_TITLE_RE.test(`${outcomeCardTitle} ${message.subject ?? ""}`)
+    ) {
+      return false;
+    }
+    return Boolean(onOpenPreview);
+  })();
+  const visibleOutcomeSteps = (() => {
+    if (outcomeEvolvedSteps.length !== 1) return outcomeEvolvedSteps;
+    const onlyStep = outcomeEvolvedSteps[0]!;
+    const normTitle = normalizeOutcomeTitleForDedup(outcomeCardTitle);
+    const normStep = normalizeOutcomeTitleForDedup(onlyStep.title);
+    const matchesTitle = Boolean(normTitle && normStep && normTitle === normStep);
+    const matchesTicket = Boolean(ticketId && onlyStep.jobId === ticketId);
+    if (matchesTitle || matchesTicket) {
+      return [];
+    }
+    return outcomeEvolvedSteps;
+  })();
+  const hiddenSingleStepJobId =
+    outcomeEvolvedSteps.length === 1 && visibleOutcomeSteps.length === 0
+      ? outcomeEvolvedSteps[0]!.jobId
+      : null;
   const usageTotalTokens = usageSummary
     ? usageSummary.coordTokens + usageSummary.workerTokens
     : 0;
@@ -873,10 +947,16 @@ export function OrgMessageCard({
   const missionRawSummary = hasMissionOutcomeCard
     ? readString(payload, ["summary", "summaryMd", "executiveSummary", "detailMd"])
     : null;
+  const cleanedMissionSummary = (() => {
+    if (!missionRawSummary) return null;
+    if (!mergeShortSha) return missionRawSummary;
+    const sameShaRe = new RegExp(`（\\s*commit\\s*\`?${mergeShortSha}[0-9a-f]*\`?\\s*）`, "gi");
+    return missionRawSummary.replace(sameShaRe, "").trim() || missionRawSummary;
+  })();
   const missionSummaryText =
-    missionRawSummary && missionRawSummary.length > 320
-      ? `${missionRawSummary.slice(0, 320).trimEnd()}…`
-      : missionRawSummary;
+    cleanedMissionSummary && cleanedMissionSummary.length > 320
+      ? `${cleanedMissionSummary.slice(0, 320).trimEnd()}…`
+      : cleanedMissionSummary;
   const missionMetaParts = hasMissionOutcomeCard
     ? [
         missionStatus ? formatStatusZh(missionStatus) : null,
@@ -1207,13 +1287,19 @@ export function OrgMessageCard({
                 size={6}
               />
               <span className="truncate">
-                {readString(payload, ["title", "missionTitle"]) ||
-                  message.subject ||
-                  (normalizedCardKind === "outcome_card" ? "成果验收卡" : "任务交付汇总")}
+                {outcomeCardTitle}
               </span>
             </div>
-            {missionMetaParts.length > 0 || workItemId ? (
+            {missionMetaParts.length > 0 || workItemId || mergeShortSha ? (
               <div className="flex shrink-0 items-center gap-2">
+                {mergeShortSha ? (
+                  <span
+                    data-testid={`org-msg-commit-${message.id}`}
+                    className="shrink-0 rounded-[5px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]"
+                  >
+                    主干合入 {mergeShortSha}
+                  </span>
+                ) : null}
                 {workItemId ? (
                   <button
                     type="button"
@@ -1261,8 +1347,8 @@ export function OrgMessageCard({
             </div>
           ) : null}
 
-          {outcomeEvolvedSteps.length > 0 ? (
-            outcomeEvolvedSteps.length >= 3 ? (
+          {visibleOutcomeSteps.length > 0 ? (
+            visibleOutcomeSteps.length >= 3 ? (
               <div className="space-y-1.5 pt-0.5">
                 <button
                   type="button"
@@ -1272,12 +1358,12 @@ export function OrgMessageCard({
                   className="inline-flex min-h-[28px] items-center gap-1.5 rounded-[7px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                 >
                   <StatusDot tone="success" size={6} />
-                  <span>{`已执行 ${outcomeEvolvedSteps.length} 步`}</span>
+                  <span>{`已执行 ${visibleOutcomeSteps.length} 步`}</span>
                   <span aria-hidden="true">{stepsExpanded ? "▴" : "▾"}</span>
                 </button>
                 {stepsExpanded ? (
                   <div className="gs-comm-step-timeline space-y-0.5 py-0.5">
-                    {outcomeEvolvedSteps.map((st) => (
+                    {visibleOutcomeSteps.map((st) => (
                       <button
                         key={st.jobId}
                         type="button"
@@ -1302,7 +1388,7 @@ export function OrgMessageCard({
               </div>
             ) : (
               <div className="space-y-0.5 pt-0.5">
-                {outcomeEvolvedSteps.map((st) => (
+                {visibleOutcomeSteps.map((st) => (
                   <button
                     key={st.jobId}
                     type="button"
@@ -1326,9 +1412,20 @@ export function OrgMessageCard({
             )
           ) : null}
 
-          {missionReportLinks.length > 0 || showOutcomePreviewAction || usageSummary || missionFileCount !== null ? (
+          {missionReportLinks.length > 0 || showOutcomePreviewAction || (hiddenSingleStepJobId && onOpenAgentSession) || usageSummary || missionFileCount !== null ? (
             <div className="gs-hairline-t flex flex-col gap-2 pt-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
               <div className="flex flex-wrap items-center gap-2">
+                {hiddenSingleStepJobId && onOpenAgentSession ? (
+                  <button
+                    type="button"
+                    data-testid={`org-msg-outcome-session-${message.id}`}
+                    onClick={() => openAgentSession(hiddenSingleStepJobId)}
+                    className="gs-comm-link inline-flex min-h-[44px] items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] sm:min-h-0 sm:text-[11px]"
+                  >
+                    <span>查看会话</span>
+                    <span aria-hidden="true">›</span>
+                  </button>
+                ) : null}
                 {missionReportLinks.map((rep, idx) => (
                   <button
                     key={`${rep.taskId}-${idx}`}

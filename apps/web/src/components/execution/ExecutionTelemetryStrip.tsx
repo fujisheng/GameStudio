@@ -70,6 +70,8 @@ export interface ExecutionTelemetryStripProps {
   updatedAt?: number | null;
   finishedAt?: number | null;
   extraMeta?: ReactNode;
+  /** 仅渲染异常/恢复操作横幅，隐藏常规运行时的冗长单行遥测元数据。 */
+  recoveryOnly?: boolean;
   onOpenModelSettings?: () => void;
   onSwitchModel?: () => void;
   onRetryFallback?: () => Promise<void> | void;
@@ -147,6 +149,7 @@ export function ExecutionTelemetryStrip({
   updatedAt,
   finishedAt,
   extraMeta,
+  recoveryOnly = false,
   onOpenModelSettings,
   onSwitchModel,
   onRetryFallback,
@@ -269,7 +272,11 @@ export function ExecutionTelemetryStrip({
     (phase === "waiting_auth_recovery" ||
       phase === "failed" ||
       phase === "waiting_auto_retry" ||
-      effectiveErrorCategory === "model_capability_mismatch");
+      effectiveErrorCategory === "model_capability_mismatch" ||
+      effectiveErrorCategory === "workspace_create_failed" ||
+      effectiveErrorCategory === "auth_failed" ||
+      effectiveErrorCategory === "credential_expired" ||
+      effectiveErrorCategory === "disk_space_low");
 
   const recoveryActions = useMemo<ExecutionRecoveryAction[]>(() => {
     if (effectiveTelemetry?.recoveryActions && effectiveTelemetry.recoveryActions.length > 0) {
@@ -396,14 +403,19 @@ export function ExecutionTelemetryStrip({
 
   const isDangerBar = phase === "failed" && effectiveErrorCategory !== "model_capability_mismatch";
 
+  if (recoveryOnly && !showRecoveryBar) {
+    return null;
+  }
+
   return (
     <div
       data-testid="execution-telemetry-strip"
       data-phase={phase}
-      data-variant="full"
+      data-variant={recoveryOnly ? "recovery-only" : "full"}
       className={`flex min-w-0 flex-col gap-2 ${className}`.trim()}
     >
       {/* Single-line quiet status bar */}
+      {!recoveryOnly ? (
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
         <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-[var(--foreground,var(--gs-text))]">
           <StatusDot tone={meta.tone} size={6} pulse={meta.pulse} />
@@ -418,7 +430,7 @@ export function ExecutionTelemetryStrip({
         {runtimeLabel ? (
           <>
             <span aria-hidden="true" className="opacity-45">·</span>
-            <span className="truncate font-mono max-w-[240px]" title={runtimeLabel}>
+            <span className="truncate font-mono max-w-[240px] sm:max-w-[340px]" title={runtimeLabel}>
               {runtimeLabel}
             </span>
           </>
@@ -460,9 +472,10 @@ export function ExecutionTelemetryStrip({
           </>
         ) : null}
       </div>
+      ) : null}
 
       {/* Checkout / LFS progress bar */}
-      {showCheckoutProgress && checkoutProgress ? (
+      {!recoveryOnly && showCheckoutProgress && checkoutProgress ? (
         <div
           data-testid="execution-checkout-progress"
           className="flex flex-col gap-1 text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]"

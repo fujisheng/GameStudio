@@ -270,25 +270,11 @@ describe("Sub-worker session top bar relocation and redundant controls removal (
     expect(screen.queryByTestId("drawer-steer-interrupt-toggle")).toBeNull();
     expect(screen.queryByText(/立即插话发送|本轮后跟进/)).toBeNull();
 
-    // 2. Relocated quiet session statistics live in top status strip; round filter stays in composer
-    const statusStrip = screen.getByTestId("worker-session-status-strip");
-    expect(statusStrip.className).toContain("gs-hairline-b");
-    expect(statusStrip.innerHTML).toContain("tabular-nums");
-    expect(statusStrip).toHaveTextContent("antigravity · gemini-4-hydrogen");
-    expect(statusStrip).toHaveTextContent("已用 11m 55s");
-    expect(statusStrip).toHaveTextContent("2 步工具");
-    expect(statusStrip).toHaveTextContent("进度 1/2");
-    const failedSpan = within(statusStrip).getByText("1 项失败");
-    expect(failedSpan.className).not.toContain("gs-status-text-danger");
-    expect(failedSpan.className).toContain("gs-text-muted");
+    // 2. Item 128 Track 2: normal running state hides verbose top status strip
+    expect(screen.queryByTestId("worker-session-status-strip")).toBeNull();
 
     const stream = screen.getByTestId("worker-chat-stream");
-    expect(
-      Boolean(
-        statusStrip.compareDocumentPosition(stream) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ),
-    ).toBe(true);
+    expect(stream).toBeInTheDocument();
 
     // Round filter chip stays clickable inside bottom-left composer hint
     const composerShell = screen.getByTestId("worker-chat-composer-shell");
@@ -369,17 +355,8 @@ describe("Sub-worker session top bar relocation and redundant controls removal (
     expect(screen.queryByTestId("worker-chat-composer")).toBeNull();
 
     const stream = screen.getByTestId("worker-chat-stream");
-    const statusStrip = screen.getByTestId("worker-session-status-strip");
-    expect(
-      Boolean(
-        statusStrip.compareDocumentPosition(stream) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ),
-    ).toBe(true);
-    expect(statusStrip).toHaveTextContent("antigravity · gemini-4-hydrogen");
-    expect(statusStrip).toHaveTextContent("已用 3m 20s");
-    expect(statusStrip).toHaveTextContent("2 步工具");
-    expect(statusStrip).toHaveTextContent("1 项失败");
+    expect(stream).toBeInTheDocument();
+    expect(screen.queryByTestId("worker-session-status-strip")).toBeNull();
   });
 
   it("renders both bottom-left metadata and read-only reason cleanly inside composer when canSendMessage=false", () => {
@@ -410,8 +387,7 @@ describe("Sub-worker session top bar relocation and redundant controls removal (
     const shell = screen.getByTestId("worker-chat-composer-shell");
     expect(within(shell).getByTestId("drawer-steer-input")).toBeDisabled();
     expect(within(shell).getByTestId("drawer-steer-send")).toBeDisabled();
-    const statusStrip = screen.getByTestId("worker-session-status-strip");
-    expect(statusStrip).toHaveTextContent("antigravity · gemini-4-hydrogen");
+    expect(screen.queryByTestId("worker-session-status-strip")).toBeNull();
     expect(shell).toHaveTextContent("该 Worker 会话已结束，当前为只读回看");
   });
 
@@ -564,10 +540,7 @@ describe("Sub-worker session top bar relocation and redundant controls removal (
       within(canvas).queryByTestId("drawer-steer-interrupt-toggle"),
     ).toBeNull();
 
-    const statusStrip = await within(canvas).findByTestId(
-      "worker-session-status-strip",
-    );
-    expect(statusStrip).toHaveTextContent("antigravity · gemini-4-hydrogen");
+    expect(within(canvas).queryByTestId("worker-session-status-strip")).toBeNull();
 
     const composerShell = within(canvas).getByTestId(
       "worker-chat-composer-shell",
@@ -800,8 +773,8 @@ describe("Sub-worker session top bar relocation and redundant controls removal (
     }
 
     const statusStrip = within(panel).getByTestId("worker-session-status-strip");
-    const footerFail = within(statusStrip).getByText("4 项失败");
-    expect(footerFail.className).not.toContain("gs-status-text-danger");
+    expect(within(statusStrip).getByTestId("execution-recovery-bar")).toBeInTheDocument();
+    expect(within(statusStrip).queryByText("4 项失败")).toBeNull();
 
     // Expand process run and verify expanded failed rows also have zero danger styling
     await user.click(processToggle);

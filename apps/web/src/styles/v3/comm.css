@@ -317,7 +317,8 @@ html[data-reduced-motion="true"] .gs-typing-dot {
 }
 
 .gs-comm-member-row:hover .gs-comm-row-actions,
-.gs-comm-member-row:focus-within .gs-comm-row-actions,
+.gs-comm-member-row:focus-visible .gs-comm-row-actions,
+.gs-comm-member-row:has(:focus-visible) .gs-comm-row-actions,
 .gs-comm-member-row:has(.gs-comm-member-more[aria-expanded="true"]) .gs-comm-row-actions {
   pointer-events: auto;
   background: linear-gradient(
@@ -329,7 +330,8 @@ html[data-reduced-motion="true"] .gs-typing-dot {
 }
 
 .gs-comm-member-row[data-highlighted="true"]:hover .gs-comm-row-actions,
-.gs-comm-member-row[data-highlighted="true"]:focus-within .gs-comm-row-actions,
+.gs-comm-member-row[data-highlighted="true"]:focus-visible .gs-comm-row-actions,
+.gs-comm-member-row[data-highlighted="true"]:has(:focus-visible) .gs-comm-row-actions,
 .gs-comm-member-row[data-highlighted="true"]:has(.gs-comm-member-more[aria-expanded="true"]) .gs-comm-row-actions {
   background: linear-gradient(
     to right,
@@ -340,7 +342,8 @@ html[data-reduced-motion="true"] .gs-typing-dot {
 }
 
 .gs-comm-member-row:hover .gs-comm-row-time,
-.gs-comm-member-row:focus-within .gs-comm-row-time,
+.gs-comm-member-row:focus-visible .gs-comm-row-time,
+.gs-comm-member-row:has(:focus-visible) .gs-comm-row-time,
 .gs-comm-member-row:has(.gs-comm-member-more[aria-expanded="true"]) .gs-comm-row-time {
   opacity: 0;
 }
@@ -352,7 +355,9 @@ html[data-reduced-motion="true"] .gs-typing-dot {
 }
 
 .gs-comm-member-row:hover .gs-comm-row-expand,
-.gs-comm-member-row:focus-within .gs-comm-row-expand {
+.gs-comm-member-row:focus-visible .gs-comm-row-expand,
+.gs-comm-member-row:has(:focus-visible) .gs-comm-row-expand,
+.gs-comm-member-row:has(.gs-comm-member-more[aria-expanded="true"]) .gs-comm-row-expand {
   opacity: 1;
   pointer-events: auto;
 }
@@ -375,10 +380,22 @@ html[data-reduced-motion="true"] .gs-typing-dot {
 }
 
 .gs-comm-member-row:hover .gs-comm-member-more,
-.gs-comm-member-row:focus-within .gs-comm-member-more,
+.gs-comm-member-row:focus-visible .gs-comm-member-more,
+.gs-comm-member-row:has(:focus-visible) .gs-comm-member-more,
+.gs-comm-member-row:has(.gs-comm-member-more[aria-expanded="true"]) .gs-comm-member-more,
 .gs-comm-member-more[aria-expanded="true"] {
   opacity: 1;
   pointer-events: auto;
+}
+
+@media (hover: none), (max-width: 767px) {
+  .gs-comm-member-row .gs-comm-row-actions .gs-comm-member-more,
+  .gs-comm-member-row .gs-comm-row-actions .gs-comm-row-expand,
+  .gs-comm-member-row .gs-comm-member-more,
+  .gs-comm-member-row .gs-comm-row-expand {
+    opacity: 0.65;
+    pointer-events: auto;
+  }
 }
 
 .gs-comm-mention,

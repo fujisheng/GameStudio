@@ -696,12 +696,8 @@ describe("子 Worker 会话输入框与总控输入框 Codex 风格统一 (TDD)"
       />,
     );
 
-    // 1. 顶部状态条不再渲染独立分隔圆点元素，杜绝移动端换行出现行首孤立圆点
-    const statusStrip = screen.getByTestId("worker-session-status-strip");
-    const standaloneDots = Array.from(statusStrip.querySelectorAll("span")).filter(
-      (s) => s.textContent?.trim() === "·",
-    );
-    expect(standaloneDots).toHaveLength(0);
+    // 1. Item 128 Track 2: 常规运行态隐藏顶部 worker-session-status-strip
+    expect(screen.queryByTestId("worker-session-status-strip")).toBeNull();
 
     // 2. 同 CLI 热切换时间线标签为「模型切换」
     expect(screen.getByTestId("worker-handoff-event-wse-hot-switch")).toHaveTextContent(

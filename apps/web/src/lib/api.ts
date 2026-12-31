@@ -438,8 +438,14 @@ import {
   redactSensitiveText,
 } from "@gamestudio/protocol";
 import {
+  bootstrapLocalDesktopSession,
   getAppSessionToken,
   getRelayAccessToken,
+  getServerBaseUrl,
+  isDesktopRuntime,
+  isElectronRuntime,
+  isLocalAutoAuthPausedForSwitch,
+  isLocalLoopbackServerUrl,
   resolveApiUrl,
   resolveCustomWsUrl,
   resolveMediaUrl,
@@ -1971,7 +1977,127 @@ const UNAUTHORIZED_IGNORED_AUTH_PATHS = new Set<string>([
   "/api/auth/me",
   "/api/auth/logout",
   "/api/auth/change-password",
+  "/api/auth/local-desktop-bootstrap",
 ]);
+
+interface DesktopAuthRefreshBridge {
+  refreshLocalDesktopAuth?: () => Promise<{ ok?: boolean; sessionToken?: string | null } | boolean | void>;
+}
+
+function getDesktopAuthRefreshBridge(): DesktopAuthRefreshBridge | null {
+  if (typeof window === "undefined") return null;
+  const candidate = (window as unknown as { gameStudioDesktop?: unknown }).gameStudioDesktop;
+  if (candidate && typeof candidate === "object") {
+    return candidate as DesktopAuthRefreshBridge;
+  }
+  return null;
+}
+
+export function isUnauthorizedApiError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    return err.status === 401 || err.code.toUpperCase() === "UNAUTHORIZED";
+  }
+  if (err instanceof Error) {
+    return /authentication required|unauthorized|http_?401|本机连接凭证已失效/i.test(err.message);
+  }
+  if (typeof err === "string") {
+    return /authentication required|unauthorized|http_?401|本机连接凭证已失效/i.test(err);
+  }
+  return false;
+}
+
+export function formatFriendlyApiError(
+  err: unknown,
+  fallback = "请求失败，请稍后重试",
+): string {
+  if (isUnauthorizedApiError(err)) {
+    return "本机连接凭证已失效，点击重新连接即可恢复";
+  }
+  if (err instanceof Error && err.message.trim()) {
+    return err.message.trim();
+  }
+  if (typeof err === "string" && err.trim()) {
+    return err.trim();
+  }
+  return fallback;
+}
+
+let inFlightDesktopAuthRefresh: Promise<boolean> | null = null;
+
+/**
+ * 桌面端/本机回环环境单飞静默续期：
+ * - 并发多个 401 仅触发一次续期请求；
+ * - 优先调用 Electron 预加载桥 `window.gameStudioDesktop.refreshLocalDesktopAuth`，
+ *   其次回退至 `bootstrapLocalDesktopSession` / 本机 `POST /api/auth/local-desktop-bootstrap`。
+ */
+export async function trySilentLocalDesktopReauth(): Promise<boolean> {
+  if (isLocalAutoAuthPausedForSwitch()) return false;
+  const bridge = getDesktopAuthRefreshBridge();
+  const hasBridge = typeof bridge?.refreshLocalDesktopAuth === "function";
+  const inDesktop = isElectronRuntime() || isDesktopRuntime();
+  const inLoopback = isLocalLoopbackServerUrl();
+  if (!hasBridge && !inDesktop && !inLoopback) {
+    return false;
+  }
+  if (inFlightDesktopAuthRefresh) {
+    return inFlightDesktopAuthRefresh;
+  }
+  inFlightDesktopAuthRefresh = (async () => {
+    try {
+      if (hasBridge && bridge?.refreshLocalDesktopAuth) {
+        const res = await bridge.refreshLocalDesktopAuth();
+        if (res === false) return false;
+        if (res && typeof res === "object") {
+          if (res.ok === false) return false;
+          if (typeof res.sessionToken === "string" && res.sessionToken.trim()) {
+            setAppSessionToken(res.sessionToken.trim());
+          }
+        }
+        return true;
+      }
+      if (inDesktop) {
+        const boot = await bootstrapLocalDesktopSession(getServerBaseUrl());
+        if (boot && boot.ok && boot.sessionToken) {
+          setAppSessionToken(boot.sessionToken);
+          return true;
+        }
+        return false;
+      }
+      if (inLoopback) {
+        const res = await fetch(resolveApiUrl("/api/auth/local-desktop-bootstrap"), {
+          method: "POST",
+          credentials: "include",
+        });
+        if (!res.ok) return false;
+        const body = (await res.json().catch(() => null)) as {
+          sessionToken?: unknown;
+        } | null;
+        if (typeof body?.sessionToken === "string" && body.sessionToken.trim()) {
+          setAppSessionToken(body.sessionToken.trim());
+        }
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      inFlightDesktopAuthRefresh = null;
+    }
+  })();
+  return inFlightDesktopAuthRefresh;
+}
+
+function isAuthBootstrapOrSessionPath(rawPath: string): boolean {
+  let pathname = rawPath.split("?")[0] ?? rawPath;
+  try {
+    if (/^https?:\/\//i.test(rawPath)) {
+      pathname = new URL(rawPath).pathname;
+    }
+  } catch {
+    // ignore URL parse error
+  }
+  return UNAUTHORIZED_IGNORED_AUTH_PATHS.has(pathname);
+}
 
 const unauthorizedApiListeners = new Set<(event: UnauthorizedApiEvent) => void>();
 
@@ -2029,7 +2155,11 @@ function buildAppAuthHeaders(initial?: HeadersInit): Headers {
   return headers;
 }
 
-export async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function requestJson<T>(
+  path: string,
+  init: RequestInit = {},
+  alreadyRetried = false,
+): Promise<T> {
   const headers = buildAppAuthHeaders(init.headers);
   if (init.body !== undefined && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -2040,6 +2170,17 @@ export async function requestJson<T>(path: string, init: RequestInit = {}): Prom
     credentials: "include",
     headers,
   });
+
+  if (
+    res.status === 401 &&
+    !alreadyRetried &&
+    !isAuthBootstrapOrSessionPath(path)
+  ) {
+    const refreshed = await trySilentLocalDesktopReauth();
+    if (refreshed) {
+      return requestJson<T>(path, init, true);
+    }
+  }
 
   const text = await res.text();
   let parsed: unknown = null;

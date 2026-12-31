@@ -533,7 +533,11 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
     await user.click(screen.getByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-all-projects"));
     expect((await screen.findAllByText("确认 UI 配色方案")).length).toBeGreaterThan(0);
-    await user.click(screen.getByTestId("inbox-open-context-dispatch:dec-1"));
+    // Desktop 3+1 inbox auto-selects the topmost item directly into Col 3 detail canvas
+    const openContextBtn = screen.queryByTestId("inbox-open-context-dispatch:dec-1");
+    if (openContextBtn) {
+      await user.click(openContextBtn);
+    }
     await user.click(await screen.findByTestId("inbox-detail-ref-context"));
 
     await waitFor(() => {

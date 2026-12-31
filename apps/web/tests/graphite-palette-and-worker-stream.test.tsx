@@ -278,11 +278,9 @@ describe("2. Worker Session Detail Stream Presentation Alignment", () => {
       />,
     );
 
-    // 1. Top canvas meta strip is removed; quiet session metadata sits in slim top status strip
+    // 1. Top canvas meta strip & normal-state status strip are hidden
     expect(screen.queryByTestId("worker-canvas-meta-strip")).toBeNull();
-    const statusStrip = screen.getByTestId("worker-session-status-strip");
-    expect(statusStrip).toHaveTextContent("opencode2 · Gemini 4 Neon");
-    expect(statusStrip).toHaveTextContent("已用 12s");
+    expect(screen.queryByTestId("worker-session-status-strip")).toBeNull();
 
     // 2. Origin prompt & collapsed process_run use quiet inline .gs-worker-disclosure without far-right "展开" text or decorative layers icon
     const originPrompt = screen.getByTestId("worker-origin-prompt");

@@ -9,6 +9,7 @@ import {
   type WorkItemChecklistItem,
   type WorkspaceModeV2,
 } from "@gamestudio/protocol";
+import type { ResolvedMemberDisplay } from "../../../lib/member-display";
 import {
   getPureExecutionStateLabel,
   getSessionPurposeLabel,
@@ -41,6 +42,7 @@ export interface TaskSubtasksTreeSectionProps {
   projectId: string;
   subtasks: ReadonlyArray<TaskSubtaskNode>;
   ticketLookup: ReadonlyMap<string, TicketTelemetryLookupEntry>;
+  memberMap?: ReadonlyMap<string, ResolvedMemberDisplay>;
   checklists: ReadonlyArray<WorkItemChecklistItem>;
   busy: boolean;
   showAddChecklistExternal?: boolean;
@@ -107,6 +109,7 @@ export function TaskSubtasksTreeSection({
   projectId,
   subtasks,
   ticketLookup,
+  memberMap,
   checklists,
   busy,
   showAddChecklistExternal = false,
@@ -184,6 +187,13 @@ export function TaskSubtasksTreeSection({
         (!showTelemetry || pureExecState.label !== stripShortLabel),
     );
     const displayOwner = ticket?.initiatorName ?? node.assigneeName;
+    const ownerMember = (() => {
+      if (!memberMap || !displayOwner) return null;
+      for (const m of memberMap.values()) {
+        if (m.displayName === displayOwner) return m;
+      }
+      return null;
+    })();
 
     return (
       <div key={`${node.kind}:${node.id}`}>
@@ -204,7 +214,7 @@ export function TaskSubtasksTreeSection({
             />
           ) : null}
 
-          <span className="w-[54px] shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+          <span className="min-w-[76px] shrink-0 whitespace-nowrap font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
             {node.code}
           </span>
 
@@ -298,8 +308,9 @@ export function TaskSubtasksTreeSection({
               <span className="inline-flex shrink-0 items-center gap-1" title={displayOwner}>
                 <MemberAvatar
                   size="xs"
-                  kind={ticket ? "bot" : "human"}
-                  avatarUrl={node.assigneeAvatarUrl}
+                  kind={ownerMember?.kind ?? (ticket ? "bot" : "human")}
+                  avatarId={ownerMember?.avatarUrl || node.assigneeAvatarUrl ? undefined : ownerMember?.avatarId ?? undefined}
+                  avatarUrl={node.assigneeAvatarUrl ?? ownerMember?.avatarUrl ?? null}
                   displayName={displayOwner}
                 />
                 {ticket ? (
