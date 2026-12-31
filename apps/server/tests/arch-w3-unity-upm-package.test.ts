@@ -134,7 +134,7 @@ describe("Wave 3-5: Unity Live Preview standalone UPM package & multi-engine pro
     };
     expect(pkg.name).toBe("com.gamestudio.live-preview");
     expect(pkg.name).toBe(UNITY_UPM_PACKAGE_NAME);
-    expect(pkg.version).toBe("0.9.4");
+    expect(pkg.version).toBe("0.9.5");
     expect(pkg.version).toBe(UNITY_UPM_PACKAGE_VERSION);
     expect(pkg.unity).toMatch(/^2022\.3/);
     expect(Object.keys(pkg.dependencies ?? {})).toHaveLength(0);

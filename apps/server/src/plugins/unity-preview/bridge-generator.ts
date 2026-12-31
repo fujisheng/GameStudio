@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const UNITY_UPM_PACKAGE_NAME = "com.gamestudio.live-preview";
-export const UNITY_UPM_PACKAGE_VERSION = "0.9.4";
+export const UNITY_UPM_PACKAGE_VERSION = "0.9.5";
 export const LEGACY_UNITY_BRIDGE_DIR_NAME = "GameStudioPreviewBridge";
 export const UNITY_BRIDGE_DIR_NAME = LEGACY_UNITY_BRIDGE_DIR_NAME;
 
