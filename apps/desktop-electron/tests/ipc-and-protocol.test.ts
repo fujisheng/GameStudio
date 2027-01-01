@@ -103,6 +103,26 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
         installDirWritable: true,
       })),
       installDesktopUpdate: vi.fn(async () => "0.4.21"),
+      getDesktopUpdateHandoffState: vi.fn(async () => ({
+        handoffId: "h-1",
+        platform: "win32",
+        fromVersion: "0.9.4",
+        targetVersion: "0.9.6",
+        phase: "failed" as const,
+        helperPid: 4321,
+        stagedArtifactPath: "C:\\staging\\update-0.9.6-setup.exe",
+        errorCode: "INSTALLER_EXIT_NONZERO",
+        errorMessage: "exit 5",
+        errorLogPath: "C:\\data\\logs\\error-2027-01-01.ndjson",
+        updatedAt: "2027-01-01T00:00:00.000Z",
+        acknowledged: false,
+      })),
+      dismissDesktopUpdateHandoffState: vi.fn(async () => ({ ok: true })),
+      openDesktopUpdateErrorLogDir: vi.fn(async () => ({
+        ok: true,
+        path: "C:\\data\\logs",
+        error: null,
+      })),
       setTrayBadge: vi.fn(),
       sendNativeNotification: vi.fn(),
       reloadClientUi: vi.fn(async () => undefined),
@@ -338,7 +358,21 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
       preferredEndpoint: "https://example.com/latest.json",
       expectedVersion: "0.4.21",
       relaunch: false,
+      reuseStagedArtifact: true,
     });
+    expect(handlers.installDesktopUpdate).toHaveBeenCalledWith({
+      endpoints: ["https://example.com/latest.json"],
+      preferredEndpoint: "https://example.com/latest.json",
+      expectedVersion: "0.4.21",
+      relaunch: false,
+      reuseStagedArtifact: true,
+    });
+    const handoffState = await dispatch("get_desktop_update_handoff_state");
+    expect((handoffState as { phase?: string })?.phase).toBe("failed");
+    const dismissed = await dispatch("dismiss_desktop_update_handoff_state");
+    expect(dismissed).toEqual({ ok: true });
+    const openedErrLog = await dispatch("open_desktop_update_error_log_dir");
+    expect(openedErrLog).toEqual({ ok: true, path: "C:\\data\\logs", error: null });
     await dispatch("set_tray_badge", { count: 4 });
     await dispatch("send_native_notification", { title: "Hi", body: "Ready" });
     await dispatch("reload_client_ui");

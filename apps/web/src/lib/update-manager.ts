@@ -73,6 +73,34 @@ export interface DesktopNativeUpdateResult {
   installDirWritable: boolean;
 }
 
+export type DesktopUpdateHandoffPhase =
+  | "spawning_helper"
+  | "helper_ready"
+  | "waiting_parent"
+  | "applying"
+  | "verifying_version"
+  | "relaunching"
+  | "succeeded"
+  | "failed";
+
+export interface DesktopUpdateHandoffState {
+  handoffId: string;
+  platform: string;
+  fromVersion: string;
+  targetVersion: string;
+  phase: DesktopUpdateHandoffPhase;
+  phaseHistory?: DesktopUpdateHandoffPhase[];
+  helperPid: number | null;
+  stagedArtifactPath: string | null;
+  stagedSignature?: string | null;
+  stagedEndpoint?: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  errorLogPath: string | null;
+  updatedAt: string;
+  acknowledged: boolean;
+}
+
 export interface InstalledMobileAppInfo {
   platform: "android" | "ios";
   versionName: string;
@@ -961,6 +989,57 @@ export async function checkForUpdates(options?: {
   };
 }
 
+export async function getDesktopUpdateHandoffState(): Promise<DesktopUpdateHandoffState | null> {
+  if (!isDesktopRuntime()) {
+    return null;
+  }
+  try {
+    const state = await invokeDesktopCommandRaw<DesktopUpdateHandoffState | null>(
+      "get_desktop_update_handoff_state",
+    );
+    if (!state || typeof state !== "object" || typeof state.phase !== "string") {
+      return null;
+    }
+    return state;
+  } catch {
+    return null;
+  }
+}
+
+export async function dismissDesktopUpdateHandoffState(): Promise<boolean> {
+  if (!isDesktopRuntime()) {
+    return false;
+  }
+  try {
+    const res = await invokeDesktopCommandRaw<{ ok?: boolean }>(
+      "dismiss_desktop_update_handoff_state",
+    );
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function openDesktopUpdateErrorLogDir(): Promise<{
+  ok: boolean;
+  path?: string;
+  error?: string | null;
+}> {
+  if (!isDesktopRuntime()) {
+    return { ok: false, error: "当前不是桌面应用运行时" };
+  }
+  try {
+    const res = await invokeDesktopCommandRaw<{
+      ok: boolean;
+      path: string;
+      error?: string | null;
+    }>("open_desktop_update_error_log_dir");
+    return res;
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 /** 桌面端一键下载、Minisign 验签并重启更新（自动在所有更新源中选择最高版本，原位重启并同步刷新本地服务端） */
 export async function applyDesktopUpdate(options?: {
   channel?: UpdateChannel;
@@ -970,6 +1049,7 @@ export async function applyDesktopUpdate(options?: {
   preferredEndpoint?: string | null;
   expectedVersion?: string | null;
   relaunch?: boolean;
+  reuseStagedArtifact?: boolean;
 }): Promise<string> {
   const sources = buildUpdateSources({
     channel: options?.channel,
@@ -977,7 +1057,7 @@ export async function applyDesktopUpdate(options?: {
     mirrorBaseUrl: options?.mirrorBaseUrl,
     githubRepo: options?.githubRepo,
   });
-  if (sources.length === 0) {
+  if (sources.length === 0 && !options?.reuseStagedArtifact) {
     throw new Error("未配置可用的桌面端更新源");
   }
   const endpoints = sources.map((s) => s.desktopEndpointUrl);
@@ -989,6 +1069,7 @@ export async function applyDesktopUpdate(options?: {
     ...(options?.expectedVersion
       ? { expectedVersion: options.expectedVersion }
       : {}),
+    ...(options?.reuseStagedArtifact ? { reuseStagedArtifact: true } : {}),
     relaunch: options?.relaunch ?? true,
   });
 }

@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -16,11 +15,14 @@ import {
 } from "./contracts.js";
 import {
   desktopInstanceLockPath,
-  normalizeWindowsVerbatimPath,
   resolveCurrentAppBundlePath,
 } from "./paths.js";
 import { resolveWindowIconPath } from "./tray-and-menu.js";
-import type { UnityNativeSurfaceController } from "./unity-surface.js";
+import type {
+  UnityNativeSurfaceController,
+  WindowsHiddenProcessSpawner,
+} from "./unity-surface.js";
+import { stageAndLaunchDetachedRelaunchHandoff } from "./updater-handoff.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_APP_DIR = path.resolve(__dirname, "..");
@@ -482,8 +484,50 @@ export class WindowController {
 
   async relaunchInPlace(opts: {
     dataDir: string;
+    userDataDir?: string;
+    stagingDir?: string;
+    resourceDir?: string | null;
+    studioRoot?: string | null;
+    nativeSpawner?: WindowsHiddenProcessSpawner | null;
     releaseInstanceLock: () => Promise<void>;
+    shutdownAndExit?: (code: number) => void;
   }): Promise<void> {
+    const currentPid = process.pid;
+    const bundlePath = resolveCurrentAppBundlePath(process.execPath);
+    const stagingDir =
+      opts.stagingDir ?? path.join(opts.userDataDir ?? opts.dataDir, "updater-staging");
+
+    if (
+      (process.platform === "darwin" && bundlePath && bundlePath.endsWith(".app")) ||
+      (process.platform === "win32" && bundlePath && app.isPackaged)
+    ) {
+      await stageAndLaunchDetachedRelaunchHandoff({
+        platform: process.platform,
+        dataDir: opts.dataDir,
+        stagingDir,
+        parentPid: currentPid,
+        targetAppPath: process.platform === "darwin" ? bundlePath : null,
+        appExecutablePath: process.platform === "win32" ? process.execPath : null,
+        instanceLockPath: desktopInstanceLockPath(opts.dataDir),
+        resourceDir: opts.resourceDir ?? null,
+        studioRoot: opts.studioRoot ?? null,
+        nativeSpawner: opts.nativeSpawner ?? null,
+      });
+      this.isExiting = true;
+      await opts.releaseInstanceLock();
+      this.unitySurface.detach();
+      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+        this.mainWindow.hide();
+      }
+      await this.flushCookies();
+      if (opts.shutdownAndExit) {
+        opts.shutdownAndExit(0);
+      } else {
+        app.exit(0);
+      }
+      return;
+    }
+
     this.isExiting = true;
     await opts.releaseInstanceLock();
     this.unitySurface.detach();
@@ -492,62 +536,15 @@ export class WindowController {
     }
     await this.flushCookies();
 
-    const currentPid = process.pid;
-    const bundlePath = resolveCurrentAppBundlePath(process.execPath);
-
-    if (process.platform === "darwin" && bundlePath && bundlePath.endsWith(".app")) {
-      const child = spawn(
-        "/bin/sh",
-        [
-          "-c",
-          'pid="$1"; bundle="$2"; i=0; while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i+1)); done; open -n "$bundle" --args --replace-existing',
-          "_",
-          String(currentPid),
-          bundlePath,
-        ],
-        {
-          detached: true,
-          stdio: "ignore",
-          env: buildCleanRelaunchEnv(process.env),
-        },
-      );
-      child.unref();
-      app.exit(0);
-      return;
-    }
-
-    if (process.platform === "win32" && bundlePath && app.isPackaged) {
-      const exePath = normalizeWindowsVerbatimPath(process.execPath).replace(/'/g, "''");
-      const lockPath = normalizeWindowsVerbatimPath(desktopInstanceLockPath(opts.dataDir)).replace(
-        /'/g,
-        "''",
-      );
-      const script = [
-        `$oldPid=${currentPid}; $exe='${exePath}'; $lock='${lockPath}';`,
-        `for ($i=0; $i -lt 80; $i++) { if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 100 };`,
-        `Start-Sleep -Milliseconds 900;`,
-        `if (Test-Path $lock) { try { $j = Get-Content $lock -Raw | ConvertFrom-Json; if ($j.pid -and $j.pid -ne $oldPid -and (Get-Process -Id ([int]$j.pid) -ErrorAction SilentlyContinue)) { exit 0 } } catch {} };`,
-        `Start-Process -FilePath $exe -ArgumentList '--replace-existing'`,
-      ].join(" ");
-      const child = spawn(
-        "powershell",
-        ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
-        {
-          detached: true,
-          windowsHide: true,
-          stdio: "ignore",
-        },
-      );
-      child.unref();
-      app.exit(0);
-      return;
-    }
-
     const args = process.argv
       .slice(1)
       .filter((a) => a !== "--replace-existing");
     args.push("--replace-existing");
     app.relaunch({ args });
-    app.exit(0);
+    if (opts.shutdownAndExit) {
+      opts.shutdownAndExit(0);
+    } else {
+      app.exit(0);
+    }
   }
 }

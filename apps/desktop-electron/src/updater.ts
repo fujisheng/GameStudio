@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
@@ -16,6 +16,15 @@ import {
   parseNodeSemver,
   resolveCurrentAppBundlePath,
 } from "./paths.js";
+import type { WindowsHiddenProcessSpawner } from "./unity-surface.js";
+import {
+  buildWindowsNsisSilentSpawnSpec,
+  readUpdateHandoffState,
+  stageAndLaunchMacosUpdateHandoff,
+  stageAndLaunchWindowsUpdateHandoff,
+} from "./updater-handoff.js";
+
+export { buildWindowsNsisSilentSpawnSpec };
 
 const execFileAsync = promisify(execFile);
 
@@ -803,6 +812,8 @@ export interface ControlledTestUpdaterOptions {
   captureInstallerFile?: string;
   idleTimeoutMsOverride?: number;
   maxRetriesOverride?: number;
+  handoffTimeoutMsOverride?: number;
+  forceHandoffSpawnFail?: boolean;
 }
 
 export function isLoopbackUrl(rawUrl: string): boolean {
@@ -864,6 +875,16 @@ export function resolveControlledTestUpdaterOptions(
     if (Number.isFinite(parsedRetries)) {
       out.maxRetriesOverride = Math.max(0, Math.min(2, parsedRetries));
     }
+  }
+  const rawHandoffTimeout = env.GAMESTUDIO_TEST_UPDATER_HANDOFF_TIMEOUT_MS?.trim();
+  if (rawHandoffTimeout) {
+    const parsedTimeout = Number.parseInt(rawHandoffTimeout, 10);
+    if (Number.isFinite(parsedTimeout)) {
+      out.handoffTimeoutMsOverride = Math.max(100, Math.min(30_000, parsedTimeout));
+    }
+  }
+  if (env.GAMESTUDIO_TEST_UPDATER_FORCE_HANDOFF_SPAWN_FAIL === "1") {
+    out.forceHandoffSpawnFail = true;
   }
   return out;
 }
@@ -1268,11 +1289,23 @@ export async function checkDesktopUpdate(
 
 export function cleanupStaleStagingFiles(
   stagingDir: string,
-  opts?: { maxAgeMs?: number; preservePath?: string | null },
+  opts?: {
+    maxAgeMs?: number;
+    preservePath?: string | null;
+    preservePaths?: readonly string[];
+  },
 ): void {
   if (!stagingDir || !fs.existsSync(stagingDir)) return;
   const maxAgeMs = opts?.maxAgeMs ?? 60 * 60 * 1000;
-  const preserveAbs = opts?.preservePath ? path.resolve(opts.preservePath) : null;
+  const protectedSet = new Set<string>();
+  if (opts?.preservePath) {
+    protectedSet.add(path.resolve(opts.preservePath));
+  }
+  if (opts?.preservePaths) {
+    for (const p of opts.preservePaths) {
+      if (p) protectedSet.add(path.resolve(p));
+    }
+  }
   const now = Date.now();
   let entries: string[] = [];
   try {
@@ -1281,50 +1314,25 @@ export function cleanupStaleStagingFiles(
     return;
   }
   for (const name of entries) {
-    if (!name.startsWith("update-") && !name.startsWith("extract-")) continue;
+    const isManagedTemp =
+      name.startsWith("update-") ||
+      name.startsWith("extract-") ||
+      name.startsWith("gs-handoff-node-") ||
+      name.startsWith("gs-updater-handoff-") ||
+      name.startsWith("gs-handoff-config-") ||
+      name.startsWith("gs-relaunch-state-");
+    if (!isManagedTemp) continue;
     const full = path.join(stagingDir, name);
-    if (preserveAbs && path.resolve(full) === preserveAbs) continue;
+    if (protectedSet.has(path.resolve(full))) continue;
     try {
       const st = fs.statSync(full);
       if (maxAgeMs <= 0 || now - st.mtimeMs >= maxAgeMs) {
         fs.rmSync(full, { recursive: true, force: true });
       }
     } catch {
-      // ignore EBUSY / locked files from an active installer
+      // ignore EBUSY / locked files from an active installer or running helper copy
     }
   }
-}
-
-export function buildWindowsDelayedInstallerCommand(params: {
-  installerPath: string;
-  parentPid: number;
-  waitTimeoutMs?: number;
-}): { executable: string; args: string[] } {
-  const escapedPath = params.installerPath.replace(/'/g, "''");
-  const maxWaitSec = Math.max(2, Math.ceil((params.waitTimeoutMs ?? 15_000) / 1000));
-  const iterations = Math.max(20, maxWaitSec * 10);
-  const psScript = [
-    `$ErrorActionPreference = 'SilentlyContinue'`,
-    `$parentPid = ${Math.max(0, Math.floor(params.parentPid))}`,
-    `$installer = '${escapedPath}'`,
-    `if ($parentPid -gt 0) { for ($i = 0; $i -lt ${iterations}; $i++) { if (-not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 100 } }`,
-    `Start-Sleep -Milliseconds 300`,
-    `Start-Process -FilePath $installer -ArgumentList '/S'`,
-  ].join("; ");
-  const encoded = Buffer.from(psScript, "utf16le").toString("base64");
-  return {
-    executable: "powershell.exe",
-    args: [
-      "-NoProfile",
-      "-NonInteractive",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-WindowStyle",
-      "Hidden",
-      "-EncodedCommand",
-      encoded,
-    ],
-  };
 }
 
 export async function applyMacosAppSwap(opts: {
@@ -1394,75 +1402,6 @@ export async function applyMacosAppSwap(opts: {
   } finally {
     fs.rmSync(extractDir, { recursive: true, force: true });
   }
-}
-
-function spawnDetachedOnce(
-  executable: string,
-  args: readonly string[],
-  spawnFn: typeof spawn,
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child: ChildProcess = spawnFn(executable, [...args], {
-      detached: true,
-      windowsHide: true,
-      stdio: "ignore",
-    });
-    child.once("error", reject);
-    child.once("spawn", () => {
-      child.unref();
-      resolve();
-    });
-  });
-}
-
-export async function installWindowsNsisPassive(
-  installerPath: string,
-  opts?: {
-    waitForPid?: number | null;
-    waitTimeoutMs?: number;
-    spawnImpl?: typeof spawn;
-    retryDelayMs?: number;
-  },
-): Promise<void> {
-  const spawnFn = opts?.spawnImpl ?? spawn;
-  const retryDelayMs = opts?.retryDelayMs ?? 250;
-  const waitForPid = opts?.waitForPid === undefined ? process.pid : opts.waitForPid;
-
-  const trySpawnWithRetry = async (exe: string, args: readonly string[]) => {
-    let lastErr: unknown = null;
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      try {
-        await spawnDetachedOnce(exe, args, spawnFn);
-        return;
-      } catch (err) {
-        lastErr = err;
-        const code = (err as NodeJS.ErrnoException)?.code;
-        if (code !== "EBUSY" && code !== "EACCES") {
-          throw err;
-        }
-        await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
-      }
-    }
-    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
-  };
-
-  if (waitForPid && waitForPid > 0) {
-    const delayed = buildWindowsDelayedInstallerCommand({
-      installerPath,
-      parentPid: waitForPid,
-      waitTimeoutMs: opts?.waitTimeoutMs,
-    });
-    try {
-      await trySpawnWithRetry(delayed.executable, delayed.args);
-      return;
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException)?.code;
-      if (code !== "ENOENT") {
-        throw err;
-      }
-    }
-  }
-  await trySpawnWithRetry(installerPath, ["/S"]);
 }
 
 async function downloadFileOnce(params: {
@@ -1621,11 +1560,18 @@ export interface InstallDesktopUpdateDeps {
   publicKey?: string;
   publicKeyOnlyForLoopbackDownload?: boolean;
   stagingDir: string;
+  userDataDir?: string;
+  dataDir?: string;
+  resourceDir?: string | null;
+  studioRoot?: string | null;
   targetAppPath?: string | null;
   platform?: NodeJS.Platform;
   arch?: string;
   installDirWritable?: boolean;
   fetchImpl?: UpdateFetchLike;
+  nativeSpawner?: WindowsHiddenProcessSpawner | null;
+  handoffTimeoutMs?: number;
+  forceHandoffSpawnFail?: boolean;
   onProgress?: (ev: DesktopUpdateProgressEvent) => void;
   setUpdating?: (val: boolean) => void;
   writeUpgradeMarker?: (version: string) => void;
@@ -1633,6 +1579,11 @@ export interface InstallDesktopUpdateDeps {
   stopLocalServerBeforeInstall?: () => Promise<void>;
   prepareBeforeExternalInstaller?: () => Promise<void>;
   runWindowsInstaller?: (installerPath: string) => Promise<void>;
+  runMacosHandoff?: (params: {
+    targetAppPath: string;
+    fromVersion: string;
+    targetVersion: string;
+  }) => Promise<void>;
   quitForExternalInstaller?: () => void;
   relaunch?: () => void;
   timeoutMs?: number;
@@ -1647,6 +1598,7 @@ export async function installDesktopUpdate(
     preferredEndpoint?: string | null;
     expectedVersion?: string | null;
     relaunch?: boolean;
+    reuseStagedArtifact?: boolean;
   },
   deps: InstallDesktopUpdateDeps,
 ): Promise<string> {
@@ -1669,111 +1621,169 @@ export async function installDesktopUpdate(
     );
   }
 
-  const { target, arch, platformKey } = resolvePlatformTargetArch(platform, deps.arch);
-  const errors: string[] = [];
-  let sawUpToDate = false;
-  const available: ResolvedDesktopUpdateCandidate[] = [];
-  const manifestTimeoutMs = deps.timeoutMs ?? 15_000;
+  const emitProgress = deps.onProgress ?? (() => undefined);
+  let targetVersion = "";
+  let archivePath = "";
+  let chosenSignature = "";
+  let chosenEndpoint: string | null = null;
+  let reusedVerifiedStaged = false;
 
-  for (let i = 0; i < args.endpoints.length; i += 1) {
-    const raw = args.endpoints[i]!;
-    try {
-      const { candidate } = await fetchManifestCandidate({
-        rawEndpoint: raw,
-        endpointIndex: i,
-        target,
-        arch,
-        platformKey,
-        currentVersion: deps.currentVersion,
-        timeoutMs: manifestTimeoutMs,
-        fetchImpl: deps.fetchImpl,
+  // Attempt staged retry ONLY with mandatory Minisign Ed25519 re-verification.
+  if (args.reuseStagedArtifact && platform === "win32" && deps.userDataDir) {
+    const stagedState = readUpdateHandoffState(deps.userDataDir);
+    if (
+      stagedState?.stagedArtifactPath &&
+      stagedState.stagedSignature &&
+      stagedState.targetVersion &&
+      compareSemverStrings(stagedState.targetVersion, deps.currentVersion) > 0 &&
+      fs.existsSync(stagedState.stagedArtifactPath)
+    ) {
+      targetVersion = stagedState.targetVersion;
+      archivePath = stagedState.stagedArtifactPath;
+      chosenSignature = stagedState.stagedSignature;
+      chosenEndpoint = stagedState.stagedEndpoint ?? null;
+      emitProgress({
+        phase: "verifying",
+        downloadedBytes: 0,
+        totalBytes: null,
+        version: targetVersion,
+        message: "正在重新校验已暂存安装包的 Minisign Ed25519 数字签名...",
       });
-      if (candidate) {
-        available.push(candidate);
-      } else {
-        sawUpToDate = true;
+      const verify = await verifyMinisignSignature(
+        archivePath,
+        chosenSignature,
+        deps.publicKey ?? DEFAULT_MINISIGN_PUBKEY_B64,
+      );
+      if (!verify.valid) {
+        fs.rmSync(archivePath, { force: true });
+        throw new Error(
+          `桌面端更新下载或验签安装失败（当前版本未受损）: Minisign Ed25519 验签失败: ${verify.reason ?? "invalid signature"}`,
+        );
       }
-    } catch (err) {
-      errors.push(`${raw}: ${describeFetchError(err)}`);
+      reusedVerifiedStaged = true;
     }
   }
 
-  const bestIdx = pickBestDesktopUpdateIndex(
-    available.map((c) => c.meta),
-    args.preferredEndpoint,
-  );
-  if (bestIdx === null) {
-    if (sawUpToDate && errors.length === 0) {
-      throw new Error("当前桌面端已是最新版本");
+  let chosenDownloadUrl: string | null = null;
+  if (!reusedVerifiedStaged) {
+    const { target, arch, platformKey } = resolvePlatformTargetArch(platform, deps.arch);
+    const errors: string[] = [];
+    let sawUpToDate = false;
+    const available: ResolvedDesktopUpdateCandidate[] = [];
+    const manifestTimeoutMs = deps.timeoutMs ?? 15_000;
+
+    for (let i = 0; i < args.endpoints.length; i += 1) {
+      const raw = args.endpoints[i]!;
+      try {
+        const { candidate } = await fetchManifestCandidate({
+          rawEndpoint: raw,
+          endpointIndex: i,
+          target,
+          arch,
+          platformKey,
+          currentVersion: deps.currentVersion,
+          timeoutMs: manifestTimeoutMs,
+          fetchImpl: deps.fetchImpl,
+        });
+        if (candidate) {
+          available.push(candidate);
+        } else {
+          sawUpToDate = true;
+        }
+      } catch (err) {
+        errors.push(`${raw}: ${describeFetchError(err)}`);
+      }
     }
-    throw new Error(
-      errors.length === 0
-        ? "未配置可用的桌面更新源"
-        : `桌面端更新检查失败: ${errors.join(" | ")}`,
+
+    const bestIdx = pickBestDesktopUpdateIndex(
+      available.map((c) => c.meta),
+      args.preferredEndpoint,
     );
-  }
-
-  const chosen = available[bestIdx]!;
-  const targetVersion = chosen.meta.version;
-  if (args.expectedVersion?.trim()) {
-    if (compareSemverStrings(targetVersion, args.expectedVersion.trim()) < 0) {
+    if (bestIdx === null) {
+      if (sawUpToDate && errors.length === 0) {
+        throw new Error("当前桌面端已是最新版本");
+      }
       throw new Error(
-        `更新源返回的版本 v${targetVersion} 低于预期最新版本 v${args.expectedVersion.trim()}，已中止安装以避免回退`,
+        errors.length === 0
+          ? "未配置可用的桌面更新源"
+          : `桌面端更新检查失败: ${errors.join(" | ")}`,
       );
     }
+
+    const chosen = available[bestIdx]!;
+    targetVersion = chosen.meta.version;
+    chosenSignature = chosen.signature;
+    chosenEndpoint = chosen.meta.endpoint;
+    chosenDownloadUrl = chosen.downloadUrl;
+    if (args.expectedVersion?.trim()) {
+      if (compareSemverStrings(targetVersion, args.expectedVersion.trim()) < 0) {
+        throw new Error(
+          `更新源返回的版本 v${targetVersion} 低于预期最新版本 v${args.expectedVersion.trim()}，已中止安装以避免回退`,
+        );
+      }
+    }
   }
 
-  const emitProgress = deps.onProgress ?? (() => undefined);
   deps.setUpdating?.(true);
   deps.writeUpgradeMarker?.(targetVersion);
 
   fs.mkdirSync(deps.stagingDir, { recursive: true });
-  cleanupStaleStagingFiles(deps.stagingDir);
-  const ext = platform === "win32" ? "-setup.exe" : ".app.tar.gz";
-  const archivePath = path.join(deps.stagingDir, `update-${targetVersion}-${Date.now()}${ext}`);
+  cleanupStaleStagingFiles(deps.stagingDir, {
+    preservePath: reusedVerifiedStaged ? archivePath : null,
+  });
+  if (!reusedVerifiedStaged) {
+    const ext = platform === "win32" ? "-setup.exe" : ".app.tar.gz";
+    archivePath = path.join(deps.stagingDir, `update-${targetVersion}-${Date.now()}${ext}`);
+  }
 
   const idleTimeoutMs = deps.idleTimeoutMs ?? deps.timeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   const maxTotalTimeoutMs = deps.maxTotalTimeoutMs ?? DEFAULT_MAX_TOTAL_TIMEOUT_MS;
+  let preserveStagedOnError = reusedVerifiedStaged && platform === "win32";
 
   try {
-    emitProgress({
-      phase: "downloading",
-      downloadedBytes: 0,
-      totalBytes: null,
-      version: targetVersion,
-      message: `正在下载并校验桌面端 v${targetVersion}...`,
-    });
+    if (!reusedVerifiedStaged) {
+      emitProgress({
+        phase: "downloading",
+        downloadedBytes: 0,
+        totalBytes: null,
+        version: targetVersion,
+        message: `正在下载并校验桌面端 v${targetVersion}...`,
+      });
 
-    await downloadFileWithProgress({
-      url: chosen.downloadUrl,
-      destPath: archivePath,
-      version: targetVersion,
-      idleTimeoutMs,
-      maxTotalTimeoutMs,
-      maxRetries: deps.maxRetries,
-      fetchImpl: deps.fetchImpl,
-      onProgress: emitProgress,
-    });
+      await downloadFileWithProgress({
+        url: chosenDownloadUrl!,
+        destPath: archivePath,
+        version: targetVersion,
+        idleTimeoutMs,
+        maxTotalTimeoutMs,
+        maxRetries: deps.maxRetries,
+        fetchImpl: deps.fetchImpl,
+        onProgress: emitProgress,
+      });
 
-    emitProgress({
-      phase: "verifying",
-      downloadedBytes: 0,
-      totalBytes: null,
-      version: targetVersion,
-      message: "正在校验安装包 Minisign Ed25519 数字签名...",
-    });
+      emitProgress({
+        phase: "verifying",
+        downloadedBytes: 0,
+        totalBytes: null,
+        version: targetVersion,
+        message: "正在校验安装包 Minisign Ed25519 数字签名...",
+      });
 
-    if (deps.publicKeyOnlyForLoopbackDownload && !isLoopbackUrl(chosen.downloadUrl)) {
-      throw new Error("测试公钥覆盖仅允许用于本机回环下载地址");
-    }
+      if (deps.publicKeyOnlyForLoopbackDownload && !isLoopbackUrl(chosenDownloadUrl!)) {
+        throw new Error("测试公钥覆盖仅允许用于本机回环下载地址");
+      }
 
-    const verify = await verifyMinisignSignature(
-      archivePath,
-      chosen.signature,
-      deps.publicKey ?? DEFAULT_MINISIGN_PUBKEY_B64,
-    );
-    if (!verify.valid) {
-      throw new Error(`Minisign Ed25519 验签失败: ${verify.reason ?? "invalid signature"}`);
+      const verify = await verifyMinisignSignature(
+        archivePath,
+        chosenSignature,
+        deps.publicKey ?? DEFAULT_MINISIGN_PUBKEY_B64,
+      );
+      if (!verify.valid) {
+        throw new Error(`Minisign Ed25519 验签失败: ${verify.reason ?? "invalid signature"}`);
+      }
+      if (platform === "win32") {
+        preserveStagedOnError = true;
+      }
     }
 
     emitProgress({
@@ -1781,7 +1791,10 @@ export async function installDesktopUpdate(
       downloadedBytes: 0,
       totalBytes: null,
       version: targetVersion,
-      message: "Minisign 验签通过，正在替换应用包并准备重启...",
+      message:
+        platform === "win32"
+          ? "Minisign 验签通过，正在停止本地服务并准备交接安装器..."
+          : "Minisign 验签通过，正在替换应用包并准备重启...",
     });
 
     if (platform === "darwin") {
@@ -1799,6 +1812,29 @@ export async function installDesktopUpdate(
       if (deps.stopLocalServerBeforeInstall) {
         await deps.stopLocalServerBeforeInstall();
       }
+      if (args.relaunch !== false) {
+        if (deps.runMacosHandoff) {
+          await deps.runMacosHandoff({
+            targetAppPath: targetApp,
+            fromVersion: deps.currentVersion,
+            targetVersion,
+          });
+        } else if (deps.userDataDir && deps.dataDir) {
+          await stageAndLaunchMacosUpdateHandoff({
+            userDataDir: deps.userDataDir,
+            dataDir: deps.dataDir,
+            stagingDir: deps.stagingDir,
+            targetAppPath: targetApp,
+            fromVersion: deps.currentVersion,
+            targetVersion,
+            parentPid: process.pid,
+            resourceDir: deps.resourceDir ?? null,
+            studioRoot: deps.studioRoot ?? null,
+            handshakeTimeoutMs: deps.handoffTimeoutMs,
+            forceSpawnFail: deps.forceHandoffSpawnFail,
+          });
+        }
+      }
     } else if (platform === "win32") {
       // Stop local server STRICTLY AFTER download & Minisign verification succeed (fixes LAN ECONNREFUSED & leaves backend alive on failed download).
       if (deps.stopLocalServerBeforeInstall) {
@@ -1810,7 +1846,32 @@ export async function installDesktopUpdate(
       if (deps.runWindowsInstaller) {
         await deps.runWindowsInstaller(archivePath);
       } else {
-        await installWindowsNsisPassive(archivePath);
+        const winTarget = resolvedTargetApp || path.dirname(process.execPath);
+        const isExeTarget = /\.exe$/i.test(winTarget);
+        const installDir = isExeTarget ? path.dirname(winTarget) : winTarget;
+        const appExecutablePath = isExeTarget
+          ? winTarget
+          : path.join(winTarget, "GameStudio.exe");
+        const resolvedUserDataDir = deps.userDataDir ?? path.dirname(deps.stagingDir);
+        const resolvedDataDir = deps.dataDir ?? resolvedUserDataDir;
+        await stageAndLaunchWindowsUpdateHandoff({
+          userDataDir: resolvedUserDataDir,
+          dataDir: resolvedDataDir,
+          stagingDir: deps.stagingDir,
+          installDir,
+          appExecutablePath,
+          installerPath: archivePath,
+          fromVersion: deps.currentVersion,
+          targetVersion,
+          parentPid: process.pid,
+          resourceDir: deps.resourceDir ?? null,
+          studioRoot: deps.studioRoot ?? null,
+          stagedSignature: chosenSignature,
+          stagedEndpoint: chosenEndpoint,
+          nativeSpawner: deps.nativeSpawner ?? null,
+          handshakeTimeoutMs: deps.handoffTimeoutMs,
+          forceSpawnFail: deps.forceHandoffSpawnFail,
+        });
       }
     } else {
       throw new Error(`当前平台 (${platform}) 暂不支持自动原地更新安装`);
@@ -1821,11 +1882,16 @@ export async function installDesktopUpdate(
       downloadedBytes: 0,
       totalBytes: null,
       version: targetVersion,
-      message: `v${targetVersion} 安装完成，正在原位重启桌面端...`,
+      message:
+        platform === "win32"
+          ? `v${targetVersion} 已就绪：正在交接安装器并重启完成升级...`
+          : args.relaunch !== false
+            ? `v${targetVersion} 替换完成，正在交接并重启桌面端...`
+            : `v${targetVersion} 安装完成，正在原位重启桌面端...`,
     });
 
     if (args.relaunch !== false) {
-      if (platform === "win32" && deps.quitForExternalInstaller) {
+      if (deps.quitForExternalInstaller) {
         deps.quitForExternalInstaller();
       } else {
         deps.relaunch?.();
@@ -1835,7 +1901,9 @@ export async function installDesktopUpdate(
     }
     return targetVersion;
   } catch (err) {
-    fs.rmSync(archivePath, { force: true });
+    if (!preserveStagedOnError && archivePath) {
+      fs.rmSync(archivePath, { force: true });
+    }
     deps.setUpdating?.(false);
     deps.clearUpgradeMarker?.();
     const msg = err instanceof Error ? err.message : String(err);

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { StudioIcon } from "./icons";
 import { ToastStackPortal, useToastStackSlot } from "./ui/Toast";
 import {
+  isDesktopRuntime,
   isNativeAppRuntime,
   subscribeDesktopUpdateProgress,
   type DesktopUpdateProgressPayload,
@@ -13,10 +14,14 @@ import {
   applyMobileWebOtaUpdate,
   buildGithubReleasesUrl,
   checkForUpdates,
+  dismissDesktopUpdateHandoffState,
   formatUpdateError,
+  getDesktopUpdateHandoffState,
   loadUpdatePreferences,
   openAndroidUnknownSourcesSettings,
+  openDesktopUpdateErrorLogDir,
   subscribeMobileUpdateProgress,
+  type DesktopUpdateHandoffState,
   type FormattedUpdateError,
   type UpdateCheckOutcome,
 } from "../lib/update-manager";
@@ -44,6 +49,7 @@ export function NativeUpdateToast({
   const [applying, setApplying] = useState(false);
   const [progressText, setProgressText] = useState<string | null>(null);
   const [errorInfo, setErrorInfo] = useState<FormattedUpdateError | null>(null);
+  const [handoffState, setHandoffState] = useState<DesktopUpdateHandoffState | null>(null);
   const [needsUnknownSourcesPerm, setNeedsUnknownSourcesPerm] = useState(false);
 
   useEffect(() => {
@@ -85,6 +91,17 @@ export function NativeUpdateToast({
   }, [needsUnknownSourcesPerm]);
 
   useEffect(() => {
+    if (previewOutcome || suppressedByQa || !isDesktopRuntime()) return;
+    let cancelled = false;
+    void getDesktopUpdateHandoffState().then((st) => {
+      if (!cancelled) setHandoffState(st);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [previewOutcome, suppressedByQa]);
+
+  useEffect(() => {
     if (previewOutcome) {
       setOutcome(previewOutcome);
       return;
@@ -113,8 +130,106 @@ export function NativeUpdateToast({
     };
   }, [isNative, previewOutcome, serverVersion, suppressedByQa]);
 
-  if (suppressedByQa || !isNative || !outcome || outcome.status !== "update_available") {
+  const showHandoffFailure =
+    !suppressedByQa &&
+    !previewOutcome &&
+    isDesktopRuntime() &&
+    handoffState?.phase === "failed" &&
+    !handoffState.acknowledged;
+
+  if (suppressedByQa || !isNative) {
     return null;
+  }
+
+  if (!outcome || outcome.status !== "update_available") {
+    if (!showHandoffFailure || !handoffState) {
+      return null;
+    }
+    const handleRetryFailedHandoff = async () => {
+      setApplying(true);
+      setErrorInfo(null);
+      try {
+        await applyDesktopUpdate({
+          preferredEndpoint: handoffState.stagedEndpoint ?? null,
+          expectedVersion: handoffState.targetVersion || null,
+          relaunch: true,
+          reuseStagedArtifact: true,
+        });
+      } catch (err) {
+        setErrorInfo(formatUpdateError(err));
+        const latest = await getDesktopUpdateHandoffState();
+        if (latest) setHandoffState(latest);
+      } finally {
+        setApplying(false);
+      }
+    };
+    const handleDismissFailedHandoff = async () => {
+      const ok = await dismissDesktopUpdateHandoffState();
+      if (ok) {
+        setHandoffState((prev) => (prev ? { ...prev, acknowledged: true } : null));
+      }
+    };
+    const failureCard = (
+      <div
+        data-testid="native-update-handoff-failure-toast"
+        role="status"
+        aria-live="polite"
+        className={
+          stackSlot
+            ? "gs-v3-toast-card gs-floating w-[min(24rem,calc(100vw-24px))] flex flex-col gap-1.5 rounded-xl px-3 py-2.5 text-xs"
+            : "gs-v3-toast-card gs-floating gs-mobile-toast-clearance fixed bottom-[calc(env(safe-area-inset-bottom,0px)+36px)] left-3 right-3 sm:left-auto sm:right-4 sm:w-[24rem] z-40 flex flex-col gap-1.5 rounded-xl px-3 py-2.5 text-xs"
+        }
+      >
+        <div className="flex items-center gap-2">
+          <StudioIcon name="alert-circle" size="sm" tone="danger" />
+          <span className="min-w-0 flex-1 text-[var(--gs-text)]">
+            上次更新至 v{handoffState.targetVersion} 未完成
+          </span>
+          <button
+            type="button"
+            data-testid="native-update-handoff-retry-btn"
+            disabled={applying}
+            onClick={() => void handleRetryFailedHandoff()}
+            className="gs-btn-primary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium disabled:opacity-60"
+          >
+            {applying ? "处理中..." : "重试安装"}
+          </button>
+          <button
+            type="button"
+            data-testid="native-update-handoff-dismiss-btn"
+            aria-label="忽略失败提示"
+            onClick={() => void handleDismissFailedHandoff()}
+            className="gs-icon-btn rounded-md p-1 text-[var(--gs-text-muted)]"
+          >
+            <StudioIcon name="close" size="xs" />
+          </button>
+        </div>
+        {handoffState.errorMessage && (
+          <div className="text-[11px] text-[var(--gs-danger)]">
+            {handoffState.errorMessage}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-3 text-[11px] gs-text-muted">
+          <button
+            type="button"
+            data-testid="native-update-handoff-open-log-btn"
+            className="underline hover:text-[var(--gs-text)]"
+            onClick={() => void openDesktopUpdateErrorLogDir()}
+          >
+            查看日志
+          </button>
+          <a
+            href={buildGithubReleasesUrl()}
+            target="_blank"
+            rel="noreferrer"
+            className="underline hover:text-[var(--gs-text)]"
+          >
+            手动下载
+          </a>
+        </div>
+      </div>
+    );
+    return stackSlot ? <ToastStackPortal>{failureCard}</ToastStackPortal> : failureCard;
   }
 
   const updateKey =

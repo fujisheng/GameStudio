@@ -9,7 +9,7 @@ import { DEFAULT_MINISIGN_PUBKEY_B64 } from "../src/contracts.js";
 import {
   Blake2b512Hasher,
   applyMacosAppSwap,
-  buildWindowsDelayedInstallerCommand,
+  buildWindowsNsisSilentSpawnSpec,
   checkDesktopUpdate,
   classifyUpdateEndpoint,
   cleanupStaleStagingFiles,
@@ -576,20 +576,22 @@ describe("Minisign Ed25519 updater & transport security", () => {
     cleanupStaleStagingFiles(stagingDir, { maxAgeMs: 60 * 60 * 1000 });
     expect(fs.existsSync(oldFile)).toBe(false);
 
-    // Delayed PowerShell command uses EncodedCommand to survive spaces/Chinese paths
-    const cmdInfo = buildWindowsDelayedInstallerCommand({
+    // Windows silent NSIS spawn uses verbatim unquoted /D= as final argument (zero PowerShell!)
+    const nsisSpec = buildWindowsNsisSilentSpawnSpec({
       installerPath: "C:\\用户\\测试 目录 (x64)\\GameStudio's setup.exe",
-      parentPid: 12345,
-      waitTimeoutMs: 15000,
+      installDir: "C:\\Users\\测试 用户\\AppData\\Local\\Programs\\GameStudio",
+      cwd: "C:\\Users\\测试 用户\\staging",
     });
-    expect(cmdInfo.args[0]).toBe("-NoProfile");
-    expect(cmdInfo.args).toContain("-EncodedCommand");
-    const decoded = Buffer.from(cmdInfo.args[cmdInfo.args.length - 1]!, "base64").toString("utf16le");
-    expect(decoded).toContain("GameStudio''s setup.exe");
-    expect(decoded).toContain("12345");
-    expect(decoded).toContain("/S");
+    expect(nsisSpec.windowsVerbatimArguments).toBe(true);
+    expect(nsisSpec.windowsHide).toBe(true);
+    expect(nsisSpec.args).toEqual([
+      "/S",
+      "/NORUN",
+      "/D=C:\\Users\\测试 用户\\AppData\\Local\\Programs\\GameStudio",
+    ]);
 
     let quitCalled = false;
+    const progressMessages: string[] = [];
     const upgraded = await installDesktopUpdate(
       { endpoints: [`http://127.0.0.1:${port}/latest.json`], relaunch: true },
       {
@@ -600,6 +602,9 @@ describe("Minisign Ed25519 updater & transport security", () => {
         platform: "win32",
         arch: "x64",
         installDirWritable: true,
+        onProgress: (ev) => {
+          if (ev.message) progressMessages.push(ev.message);
+        },
         stopLocalServerBeforeInstall: async () => {
           callOrder.push("server_stopped");
         },
@@ -615,6 +620,8 @@ describe("Minisign Ed25519 updater & transport security", () => {
     );
     expect(upgraded).toBe("0.9.3");
     expect(quitCalled).toBe(true);
+    expect(progressMessages.some((m) => m.includes("正在交接安装器并重启完成升级"))).toBe(true);
+    expect(progressMessages.some((m) => m.includes("安装完成"))).toBe(false);
     expect(callOrder).toEqual([
       "download_requested",
       "server_stopped",
@@ -631,6 +638,135 @@ describe("Minisign Ed25519 updater & transport security", () => {
       applyMacosAppSwap({ archivePath: corruptTar, targetAppPath: macTarget, stagingDir }),
     ).rejects.toThrow();
     expect(fs.readFileSync(path.join(macTarget, "Contents", "Info.plist"), "utf8")).toContain("0.9.2");
+  });
+
+  it("re-verifies Minisign Ed25519 signature when retrying a staged installer and aborts quit on tampered or failed handoff", async () => {
+    const work = mkTempDir("gs-staged-retry-");
+    const userDataDir = path.join(work, "user-data");
+    const dataDir = path.join(work, "data");
+    const stagingDir = path.join(userDataDir, "updater-staging");
+    fs.mkdirSync(stagingDir, { recursive: true });
+    const kp = generateSyntheticMinisignKeypair();
+    const payload = Buffer.from("MZ-valid-installer-bytes");
+    const sig = signMinisignSynthetic(payload, kp, { prehashed: true });
+    const stagedPath = path.join(stagingDir, "update-0.9.6-staged-setup.exe");
+    fs.writeFileSync(stagedPath, payload);
+
+    const { writeUpdateHandoffState } = await import("../src/updater-handoff.js");
+    writeUpdateHandoffState(userDataDir, {
+      handoffId: "h-retry-1",
+      platform: "win32",
+      fromVersion: "0.9.4",
+      targetVersion: "0.9.6",
+      phase: "failed",
+      phaseHistory: ["spawning_helper", "failed"],
+      helperPid: null,
+      stagedArtifactPath: stagedPath,
+      stagedSignature: sig,
+      errorCode: "INSTALLER_EXIT_NONZERO",
+      errorMessage: "exit 5",
+      errorLogPath: null,
+      updatedAt: new Date().toISOString(),
+      acknowledged: false,
+    });
+
+    // Valid staged retry skips re-download and launches installer
+    let launchedPath = "";
+    let quitCalled = false;
+    const ver = await installDesktopUpdate(
+      { endpoints: [], relaunch: true, reuseStagedArtifact: true },
+      {
+        currentVersion: "0.9.4",
+        publicKey: kp.publicKeyBase64,
+        userDataDir,
+        dataDir,
+        stagingDir,
+        targetAppPath: work,
+        platform: "win32",
+        arch: "x64",
+        installDirWritable: true,
+        runWindowsInstaller: async (p) => {
+          launchedPath = p;
+        },
+        quitForExternalInstaller: () => {
+          quitCalled = true;
+        },
+      },
+    );
+    expect(ver).toBe("0.9.6");
+    expect(launchedPath).toBe(stagedPath);
+    expect(quitCalled).toBe(true);
+
+    // Tampered staged installer MUST be rejected by mandatory Minisign re-verification
+    const tampered = Buffer.from(payload);
+    tampered[5] ^= 0x01;
+    fs.writeFileSync(stagedPath, tampered);
+    let quitAfterTamper = false;
+    await expect(
+      installDesktopUpdate(
+        { endpoints: [], relaunch: true, reuseStagedArtifact: true },
+        {
+          currentVersion: "0.9.4",
+          publicKey: kp.publicKeyBase64,
+          userDataDir,
+          dataDir,
+          stagingDir,
+          targetAppPath: work,
+          platform: "win32",
+          arch: "x64",
+          installDirWritable: true,
+          quitForExternalInstaller: () => {
+            quitAfterTamper = true;
+          },
+        },
+      ),
+    ).rejects.toThrow(/Minisign Ed25519 验签失败/);
+    expect(quitAfterTamper).toBe(false);
+    expect(fs.existsSync(stagedPath)).toBe(false);
+
+    // Forced handoff spawn failure aborts quit and preserves freshly verified installer
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/latest.json") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            version: "0.9.6",
+            platforms: { "windows-x86_64": { url: "/setup.exe", signature: sig } },
+          }),
+        );
+      } else if (req.url === "/setup.exe") {
+        res.writeHead(200, { "Content-Type": "application/octet-stream" });
+        res.end(payload);
+      } else {
+        res.writeHead(404).end();
+      }
+    });
+    servers.push(srv);
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const port = (srv.address() as { port: number }).port;
+    let quitAfterFail = false;
+    await expect(
+      installDesktopUpdate(
+        { endpoints: [`http://127.0.0.1:${port}/latest.json`], relaunch: true },
+        {
+          currentVersion: "0.9.4",
+          publicKey: kp.publicKeyBase64,
+          userDataDir,
+          dataDir,
+          stagingDir,
+          targetAppPath: work,
+          platform: "win32",
+          arch: "x64",
+          installDirWritable: true,
+          forceHandoffSpawnFail: true,
+          quitForExternalInstaller: () => {
+            quitAfterFail = true;
+          },
+        },
+      ),
+    ).rejects.toThrow(/HANDOFF_SPAWN_FAILED|交接/);
+    expect(quitAfterFail).toBe(false);
+    expect(fs.readdirSync(stagingDir).some((f) => f.endsWith("-setup.exe"))).toBe(true);
   });
 
   it("strictly gates test updater overrides to explicit opt-in and loopback endpoints/downloads", async () => {

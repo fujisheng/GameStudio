@@ -32,9 +32,12 @@ export const DESKTOP_COMMAND_NAMES = [
   "get_desktop_diagnostics",
   "open_log_directory",
   "pick_directory",
-  // Update / UI (6)
+  // Update / UI (9)
   "check_desktop_update",
   "install_desktop_update",
+  "get_desktop_update_handoff_state",
+  "dismiss_desktop_update_handoff_state",
+  "open_desktop_update_error_log_dir",
   "set_tray_badge",
   "send_native_notification",
   "reload_client_ui",
@@ -543,4 +546,38 @@ export interface ElectronImportFilesResult {
   passwordsUpdated: number;
   passwordsSkipped: number;
   warnings: string[];
+}
+
+export type DesktopUpdateHandoffPhase =
+  | "spawning_helper"
+  | "helper_ready"
+  | "waiting_parent"
+  | "applying"
+  | "verifying_version"
+  | "relaunching"
+  | "succeeded"
+  | "failed";
+
+export interface DesktopUpdateHandoffState {
+  handoffId: string;
+  platform: string;
+  fromVersion: string;
+  targetVersion: string;
+  phase: DesktopUpdateHandoffPhase;
+  phaseHistory?: DesktopUpdateHandoffPhase[];
+  helperPid: number | null;
+  stagedArtifactPath: string | null;
+  stagedSignature?: string | null;
+  stagedEndpoint?: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  errorLogPath: string | null;
+  updatedAt: string;
+  acknowledged: boolean;
+}
+
+export interface DesktopUpdateOpenErrorLogDirResult {
+  ok: boolean;
+  path: string;
+  error?: string | null;
 }

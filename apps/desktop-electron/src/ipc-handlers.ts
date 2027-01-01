@@ -4,6 +4,8 @@ import {
   type DesktopDiagnosticsInfo,
   type DesktopRuntimeInfo,
   type DesktopUpdateCheckResult,
+  type DesktopUpdateHandoffState,
+  type DesktopUpdateOpenErrorLogDirResult,
   type ElectronBrowserBridgeInfo,
   type ElectronBrowserDevToolsArgs,
   type ElectronBrowserDirectActionArgs,
@@ -50,7 +52,16 @@ export interface DesktopCommandHandlers {
     preferredEndpoint?: string | null;
     expectedVersion?: string | null;
     relaunch?: boolean;
+    reuseStagedArtifact?: boolean;
   }) => Promise<string>;
+  getDesktopUpdateHandoffState?: () =>
+    | Promise<DesktopUpdateHandoffState | null>
+    | DesktopUpdateHandoffState
+    | null;
+  dismissDesktopUpdateHandoffState?: () =>
+    | Promise<{ ok: boolean }>
+    | { ok: boolean };
+  openDesktopUpdateErrorLogDir?: () => Promise<DesktopUpdateOpenErrorLogDirResult>;
   setTrayBadge: (count: number) => void;
   sendNativeNotification: (title: string, body: string) => void;
   reloadClientUi: () => Promise<void>;
@@ -252,8 +263,27 @@ export function createDesktopCommandDispatcher(
           expectedVersion:
             typeof args.expectedVersion === "string" ? args.expectedVersion : null,
           relaunch: typeof args.relaunch === "boolean" ? args.relaunch : true,
+          reuseStagedArtifact: args.reuseStagedArtifact === true,
         });
       }
+
+      case "get_desktop_update_handoff_state":
+        if (!handlers.getDesktopUpdateHandoffState) {
+          return null;
+        }
+        return handlers.getDesktopUpdateHandoffState();
+
+      case "dismiss_desktop_update_handoff_state":
+        if (!handlers.dismissDesktopUpdateHandoffState) {
+          return { ok: false };
+        }
+        return handlers.dismissDesktopUpdateHandoffState();
+
+      case "open_desktop_update_error_log_dir":
+        if (!handlers.openDesktopUpdateErrorLogDir) {
+          return { ok: false, path: "", error: "Update error log directory action unavailable" };
+        }
+        return handlers.openDesktopUpdateErrorLogDir();
 
       case "set_tray_badge": {
         const count =

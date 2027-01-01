@@ -46,6 +46,21 @@ const DEFAULT_TEMP_BASE =
 const SCRATCH_PARENT = path.join(DEFAULT_TEMP_BASE, "auto-update-e2e-red-green");
 const AUDIT_V093_DIR = "/Volumes/FData/MacStorage/Temporary/gamestudio/auto-update-audit/v0.9.3";
 const REF_BUNDLED_NODE = "/Applications/GameStudio.app/Contents/Resources/server-runtime/bin/node";
+function deriveMacTestVersions() {
+  const pkg = JSON.parse(fs.readFileSync(path.join(APP_DIR, "package.json"), "utf8"));
+  const cleaned = String(pkg?.version || "0.9.6").trim().replace(/^v/i, "");
+  const core = cleaned.split(/[-+]/)[0] || "0.9.6";
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(core);
+  if (!match) return { target: "0.9.7-test", negBase: "0.9.8" };
+  const patch = Number.parseInt(match[3], 10);
+  return {
+    target: `${match[1]}.${match[2]}.${patch + 1}-test`,
+    negBase: `${match[1]}.${match[2]}.${patch + 2}`,
+  };
+}
+const MAC_TEST_VERSIONS = deriveMacTestVersions();
+const TEST_TARGET_VERSION = MAC_TEST_VERSIONS.target;
+const TEST_NEG_VERSION_BASE = MAC_TEST_VERSIONS.negBase;
 
 function parseArgs(argv) {
   const opts = {
@@ -131,6 +146,10 @@ function createTestAppBundle(appPath, version, nodeSourcePath) {
   <string>GameStudio</string>
   <key>CFBundleIdentifier</key>
   <string>com.gamestudio.workbench</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>LSUIElement</key>
+  <true/>
   <key>CFBundleName</key>
   <string>GameStudio</string>
   <key>CFBundleShortVersionString</key>
@@ -382,7 +401,7 @@ async function startDualMockServers(fixtures) {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
-          version: "0.9.5-stall",
+          version: `${TEST_NEG_VERSION_BASE}-stall`,
           pub_date: "2026-12-30T14:00:00Z",
           platforms: {
             "darwin-aarch64": {
@@ -411,7 +430,7 @@ async function startDualMockServers(fixtures) {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
-          version: "0.9.5-tampered",
+          version: `${TEST_NEG_VERSION_BASE}-tampered`,
           pub_date: "2026-12-30T14:00:00Z",
           platforms: {
             "darwin-aarch64": {
@@ -435,7 +454,7 @@ async function startDualMockServers(fixtures) {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
-          version: "0.9.5-corrupt",
+          version: `${TEST_NEG_VERSION_BASE}-corrupt`,
           pub_date: "2026-12-30T14:00:00Z",
           platforms: {
             "darwin-aarch64": {
@@ -646,7 +665,7 @@ async function runElectronCheckAndSwap({
         `window.gsDesktop.invoke("check_desktop_update", { endpoints: [${JSON.stringify(manifestUrl)}] })`,
       );
       assert(prodCheck?.available === true, `Run 1 check available expected true, got ${JSON.stringify(prodCheck)}`);
-      assert(prodCheck?.version === "0.9.4-test", `Run 1 version mismatch: ${JSON.stringify(prodCheck)}`);
+      assert(prodCheck?.version === TEST_TARGET_VERSION, `Run 1 version mismatch: ${JSON.stringify(prodCheck)}`);
 
       prodInsecureCheck = await run1.session.evalJson(
         `window.gsDesktop.invoke("check_desktop_update", { endpoints: ["http://example.com/latest.json"] })`,
@@ -727,13 +746,13 @@ async function runElectronCheckAndSwap({
     const dlBytes = swapResult.events
       .filter((e) => e.phase === "downloading" && e.downloadedBytes > 0)
       .map((e) => e.downloadedBytes);
-    assert(swapResult.version === "0.9.4-test", `Run 2 version mismatch: ${JSON.stringify(swapResult)}`);
+    assert(swapResult.version === TEST_TARGET_VERSION, `Run 2 version mismatch: ${JSON.stringify(swapResult)}`);
     assert(phases.includes("downloading"), `Run 2 missing downloading phase: ${JSON.stringify(phases)}`);
     assert(phases.includes("verifying"), `Run 2 missing verifying phase: ${JSON.stringify(phases)}`);
     assert(phases.includes("installing"), `Run 2 missing installing phase: ${JSON.stringify(phases)}`);
     assert(phases[phases.length - 1] === "installed", `Run 2 last phase must be installed: ${JSON.stringify(phases)}`);
     assert(dlBytes.length >= 2 && dlBytes[dlBytes.length - 1] > dlBytes[0], `Run 2 downloadedBytes did not grow: ${JSON.stringify(dlBytes)}`);
-    const verified = verifySwappedBundle(electronTargetApp, "0.9.4-test", expectNodeTeamId);
+    const verified = verifySwappedBundle(electronTargetApp, TEST_TARGET_VERSION, expectNodeTeamId);
 
     // Run 3: Stalled stream over real Electron net.request IPC triggers idle timeout abort cleanly
     const run3 = await launchAndConnect("stall", {
@@ -765,7 +784,274 @@ async function runElectronCheckAndSwap({
       await run3.close();
     }
     assert(/空闲超时/.test(stallIpcErr), `Run 3 real Electron stall expected 空闲超时, got: ${stallIpcErr}`);
-    verifySwappedBundle(electronTargetApp, "0.9.4-test", expectNodeTeamId);
+    verifySwappedBundle(electronTargetApp, TEST_TARGET_VERSION, expectNodeTeamId);
+
+    // Run 4 (GREEN-A5): Real relaunch: true handoff (helper_ready -> waiting_parent -> relaunching -> succeeded)
+    // Put ONLY the relaunch target .app & receipt on internal os.tmpdir() so macOS LaunchServices `open -n`
+    // is not silently blocked by Removable Volume TCC when launching a freshly created bundle on /Volumes/FData.
+    const relaunchScratch = fs.mkdtempSync(path.join("/tmp", "gs-mac-relaunch-"));
+    const relaunchReceiptPath = path.join(relaunchScratch, "mac-relaunch-receipt.json");
+    const relaunchBuildParent = path.join(scratchRoot, "build-target-relaunch");
+    const relaunchBuiltApp = path.join(relaunchBuildParent, "GameStudio.app");
+    createTestAppBundle(relaunchBuiltApp, TEST_TARGET_VERSION, nodeSourcePath);
+    const relaunchPlistPath = path.join(relaunchBuiltApp, "Contents", "Info.plist");
+    fs.writeFileSync(
+      relaunchPlistPath,
+      fs
+        .readFileSync(relaunchPlistPath, "utf8")
+        .replace(
+          "<string>com.gamestudio.workbench</string>",
+          "<string>com.gamestudio.workbench.e2e-relaunch</string>",
+        ),
+      "utf8",
+    );
+    const relaunchExePath = path.join(relaunchBuiltApp, "Contents", "MacOS", "GameStudio");
+    const relaunchProbeC = path.join(scratchRoot, "relaunch-probe.c");
+    const escCStr = (v) => String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    fs.writeFileSync(
+      relaunchProbeC,
+      `#include <stdio.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  FILE *f = fopen("${escCStr(relaunchReceiptPath)}", "w");
+  if (f) {
+    fprintf(f, "{\\"pid\\":%d,\\"version\\":\\"${escCStr(TEST_TARGET_VERSION)}\\",\\"args\\":\\"", (int)getpid());
+    for (int i = 1; i < argc; i++) {
+      if (i > 1) fputc(' ', f);
+      fputs(argv[i], f);
+    }
+    fprintf(f, "\\"}\\n");
+    fclose(f);
+  }
+  return 0;
+}
+`,
+      "utf8",
+    );
+    const ccRes = spawnSync("cc", [relaunchProbeC, "-o", relaunchExePath], {
+      encoding: "utf8",
+    });
+    if (ccRes.status === 0) {
+      fs.chmodSync(relaunchExePath, 0o755);
+      spawnSync("codesign", ["-f", "-s", "-", relaunchExePath], { encoding: "utf8" });
+    } else {
+      fs.writeFileSync(
+        relaunchExePath,
+        `#!/bin/sh
+printf '{"pid":%s,"version":"${TEST_TARGET_VERSION}","args":"%s"}\\n' "$$" "$*" > "${relaunchReceiptPath}"
+exit 0
+`,
+        { mode: 0o755 },
+      );
+    }
+    const relaunchTarPath = path.join(scratchRoot, `GameStudio_${TEST_TARGET_VERSION}_relaunch.app.tar.gz`);
+    execFileSync("tar", ["-czpf", relaunchTarPath, "-C", relaunchBuildParent, "GameStudio.app"], {
+      windowsHide: true,
+    });
+    const relaunchTarBytes = fs.readFileSync(relaunchTarPath);
+    const relaunchKeyFile = path.join(scratchRoot, "test-minisign.key");
+    const { signature: relaunchSig } = await signFileWithMinisign(relaunchTarPath, {
+      keyFile: relaunchKeyFile,
+      verifyPubkey: kp.publicKeyBase64,
+    });
+    const relaunchSrv = http.createServer((req, res) => {
+      if (req.url === "/latest.json") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            version: TEST_TARGET_VERSION,
+            notes: "relaunch handoff E2E",
+            pub_date: new Date().toISOString(),
+            platforms: {
+              "darwin-aarch64": {
+                url: `http://127.0.0.1:${relaunchSrvPort}/relaunch.app.tar.gz`,
+                signature: relaunchSig,
+              },
+              "darwin-x86_64": {
+                url: `http://127.0.0.1:${relaunchSrvPort}/relaunch.app.tar.gz`,
+                signature: relaunchSig,
+              },
+            },
+          }),
+        );
+      } else if (req.url === "/relaunch.app.tar.gz") {
+        res.writeHead(200, { "Content-Type": "application/gzip" });
+        res.end(relaunchTarBytes);
+      } else {
+        res.writeHead(404).end();
+      }
+    });
+    await new Promise((r) => relaunchSrv.listen(0, "127.0.0.1", r));
+    const relaunchSrvPort = relaunchSrv.address().port;
+
+    let realRelaunchResult;
+    try {
+      const relaunchTargetParent = path.join(relaunchScratch, "electron-relaunch-install-dir");
+      const relaunchTargetApp = path.join(relaunchTargetParent, "GameStudio.app");
+      fs.mkdirSync(relaunchTargetParent, { recursive: true });
+      createTestAppBundle(relaunchTargetApp, "0.9.3", nodeSourcePath);
+
+      const run4 = await launchAndConnect("relaunch", {
+        GAMESTUDIO_TEST_UPDATER_ALLOW_OVERRIDES: "1",
+        GAMESTUDIO_TEST_UPDATER_PUBKEY_B64: kp.publicKeyBase64,
+        GAMESTUDIO_TEST_UPDATER_TARGET_APP_PATH: relaunchTargetApp,
+      });
+      const oldPid = run4.proc.pid;
+      const run4UserDataDir = path.join(scratchRoot, "electron-ud-relaunch");
+      const run4StatePath = path.join(run4UserDataDir, "updater-handoff-state.json");
+      let installedVer4 = "";
+      try {
+        installedVer4 = await run4.session.evalJson(
+          `window.gsDesktop.invoke("install_desktop_update", {
+            endpoints: [${JSON.stringify(`http://127.0.0.1:${relaunchSrvPort}/latest.json`)}],
+            relaunch: true,
+          })`,
+          true,
+          45_000,
+        );
+      } finally {
+        try {
+          run4.session.ws.close();
+        } catch {
+          // ignore
+        }
+      }
+      assert(installedVer4 === TEST_TARGET_VERSION, `Run 4 expected ${TEST_TARGET_VERSION}, got ${installedVer4}`);
+      const exited = await waitPidExit(oldPid, 15_000);
+      assert(exited, `Run 4 old Electron PID ${oldPid} did not exit after relaunch: true`);
+
+      const receiptDeadline = Date.now() + 15_000;
+      let receipt = null;
+      while (Date.now() < receiptDeadline) {
+        if (fs.existsSync(relaunchReceiptPath)) {
+          try {
+            receipt = JSON.parse(fs.readFileSync(relaunchReceiptPath, "utf8"));
+            break;
+          } catch {
+            // retry
+          }
+        }
+        await sleep(100);
+      }
+      assert(receipt, "Run 4 relaunch receipt was not written by swapped GameStudio.app");
+      assert(receipt.pid !== oldPid, `Run 4 relaunched PID must differ from old PID ${oldPid}`);
+      assert(receipt.version === TEST_TARGET_VERSION, `Run 4 receipt version mismatch: ${JSON.stringify(receipt)}`);
+      assert(
+        String(receipt.args || "").includes("--replace-existing"),
+        `Run 4 receipt missing --replace-existing: ${JSON.stringify(receipt)}`,
+      );
+
+      let finalState4 = null;
+      const stDeadline = Date.now() + 5_000;
+      while (Date.now() < stDeadline) {
+        if (fs.existsSync(run4StatePath)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(run4StatePath, "utf8"));
+            if (parsed.phase === "succeeded") {
+              finalState4 = parsed;
+              break;
+            }
+          } catch {
+            // ignore
+          }
+        }
+        await sleep(80);
+      }
+      assert(finalState4, "Run 4 updater-handoff-state.json never reached succeeded");
+      assert(finalState4.helperPid > 0, `Run 4 invalid helperPid: ${JSON.stringify(finalState4)}`);
+      for (const reqPhase of ["helper_ready", "waiting_parent", "relaunching", "succeeded"]) {
+        assert(
+          Array.isArray(finalState4.phaseHistory) && finalState4.phaseHistory.includes(reqPhase),
+          `Run 4 missing phase ${reqPhase} in ${JSON.stringify(finalState4.phaseHistory)}`,
+        );
+      }
+      const relaunchBundleCheck = verifySwappedBundle(relaunchTargetApp, TEST_TARGET_VERSION, expectNodeTeamId);
+      realRelaunchResult = {
+        ok: true,
+        oldPid,
+        newPid: receipt.pid,
+        helperPid: finalState4.helperPid,
+        phaseHistory: finalState4.phaseHistory,
+        bundleCheck: relaunchBundleCheck,
+      };
+    } finally {
+      relaunchSrv.closeAllConnections?.();
+      await new Promise((r) => relaunchSrv.close(() => r()));
+      fs.rmSync(relaunchScratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+    }
+
+    // Run 5 (GREEN-A6): Forced handoff spawn failure aborts quit, logs Item-129 error, persists state & dismisses via IPC
+    const failTargetParent = path.join(scratchRoot, "electron-fail-install-dir");
+    const failTargetApp = path.join(failTargetParent, "GameStudio.app");
+    fs.mkdirSync(failTargetParent, { recursive: true });
+    createTestAppBundle(failTargetApp, "0.9.3", nodeSourcePath);
+    const run5 = await launchAndConnect("handoff-fail", {
+      GAMESTUDIO_TEST_UPDATER_ALLOW_OVERRIDES: "1",
+      GAMESTUDIO_TEST_UPDATER_PUBKEY_B64: kp.publicKeyBase64,
+      GAMESTUDIO_TEST_UPDATER_TARGET_APP_PATH: failTargetApp,
+      GAMESTUDIO_TEST_UPDATER_FORCE_HANDOFF_SPAWN_FAIL: "1",
+      GAMESTUDIO_TEST_UPDATER_HANDOFF_TIMEOUT_MS: "600",
+    });
+    let handoffFailResult;
+    try {
+      const failPid = run5.proc.pid;
+      const manifestUrl = `http://127.0.0.1:${ghPort}/releases/latest/download/latest.json`;
+      const failErr = await run5.session.evalJson(
+        `(async () => {
+          try {
+            await window.gsDesktop.invoke("install_desktop_update", {
+              endpoints: [${JSON.stringify(manifestUrl)}],
+              relaunch: true,
+            });
+            return "UNEXPECTED_SUCCESS";
+          } catch (err) {
+            return err && err.message ? err.message : String(err);
+          }
+        })()`,
+        true,
+        30_000,
+      );
+      assert(
+        /HANDOFF_SPAWN_FAILED|交接/.test(String(failErr)),
+        `Run 5 expected HANDOFF_SPAWN_FAILED, got: ${failErr}`,
+      );
+      await sleep(1200);
+      assert(
+        run5.proc.exitCode === null && !run5.proc.killed,
+        `Run 5 parent PID ${failPid} unexpectedly exited after handoff spawn failure`,
+      );
+      const st5 = await run5.session.evalJson(
+        `window.gsDesktop.invoke("get_desktop_update_handoff_state")`,
+      );
+      assert(st5?.phase === "failed" && st5?.acknowledged === false, `Run 5 invalid handoff state: ${JSON.stringify(st5)}`);
+      assert(st5?.errorLogPath && fs.existsSync(st5.errorLogPath), `Run 5 missing Item-129 error log: ${JSON.stringify(st5)}`);
+      const logLines = fs
+        .readFileSync(st5.errorLogPath, "utf8")
+        .trim()
+        .split(/\r?\n/)
+        .map((l) => JSON.parse(l));
+      assert(
+        logLines.some((r) => r.level === "error" && r.event === "desktop.updater.handoff_failed"),
+        `Run 5 error log missing desktop.updater.handoff_failed: ${JSON.stringify(logLines)}`,
+      );
+      const dismissRes = await run5.session.evalJson(
+        `window.gsDesktop.invoke("dismiss_desktop_update_handoff_state")`,
+      );
+      assert(dismissRes?.ok === true, `Run 5 dismiss failed: ${JSON.stringify(dismissRes)}`);
+      const st5After = await run5.session.evalJson(
+        `window.gsDesktop.invoke("get_desktop_update_handoff_state")`,
+      );
+      assert(st5After?.acknowledged === true, `Run 5 expected acknowledged=true: ${JSON.stringify(st5After)}`);
+      handoffFailResult = {
+        ok: true,
+        parentStayedAlive: true,
+        errorCode: st5.errorCode,
+        errorLogPath: st5.errorLogPath,
+        dismissed: true,
+      };
+    } finally {
+      await run5.close();
+    }
 
     return {
       ok: true,
@@ -786,6 +1072,8 @@ async function runElectronCheckAndSwap({
         idleTimeoutRejected: true,
         error: stallIpcErr,
       },
+      realRelaunchHandoff: realRelaunchResult,
+      handoffFailureAndAbortQuit: handoffFailResult,
     };
   } finally {
     killPidSafe(serverProc.pid);
@@ -816,12 +1104,12 @@ async function main() {
     const expectNodeTeamId = nodeSourcePath === REF_BUNDLED_NODE ? "HX7739G8FX" : refCs.teamId;
     console.log(`[setup] nodeSource=${nodeSourcePath} TeamIdentifier=${refCs.teamId ?? "none"}`);
 
-    // Build test v0.9.4-test app bundle & tarball + real Minisign keypair/signatures
-    const buildParent = path.join(scratchRoot, "build-094");
+    // Build test target app bundle & tarball + real Minisign keypair/signatures
+    const buildParent = path.join(scratchRoot, "build-target");
     const builtApp = path.join(buildParent, "GameStudio.app");
-    createTestAppBundle(builtApp, "0.9.4-test", nodeSourcePath);
+    createTestAppBundle(builtApp, TEST_TARGET_VERSION, nodeSourcePath);
 
-    const archivePath = path.join(scratchRoot, "GameStudio_0.9.4-test_aarch64.app.tar.gz");
+    const archivePath = path.join(scratchRoot, `GameStudio_${TEST_TARGET_VERSION}_aarch64.app.tar.gz`);
     execFileSync("tar", ["-czpf", archivePath, "-C", buildParent, "GameStudio.app"], {
       windowsHide: true,
     });
@@ -846,7 +1134,7 @@ async function main() {
     });
 
     mockServers = await startDualMockServers({
-      targetVersion: "0.9.4-test",
+      targetVersion: TEST_TARGET_VERSION,
       validArchiveBytes,
       validSig,
       tamperedArchiveBytes,
@@ -1044,8 +1332,8 @@ async function main() {
         },
       );
     });
-    assert(swappedVersion === "0.9.4-test", `GREEN-A1 expected 0.9.4-test, got ${swappedVersion}`);
-    const bundleCheck = verifySwappedBundle(greenApp, "0.9.4-test", expectNodeTeamId);
+    assert(swappedVersion === TEST_TARGET_VERSION, `GREEN-A1 expected ${TEST_TARGET_VERSION}, got ${swappedVersion}`);
+    const bundleCheck = verifySwappedBundle(greenApp, TEST_TARGET_VERSION, expectNodeTeamId);
     const remainingTars = fs.readdirSync(greenStaging).filter((f) => f.endsWith(".app.tar.gz"));
     assert(remainingTars.length === 0, `GREEN-A1 expected temp tarballs cleaned, found: ${remainingTars.join(",")}`);
     const preserveLaunchAgent = headServerMgr.shouldPreserveLaunchAgentOnMacUpdate({
@@ -1116,7 +1404,7 @@ async function main() {
       stallErr = err instanceof Error ? err.message : String(err);
     }
     assert(/空闲超时/.test(stallErr), `GREEN-A2 stall expected 空闲超时, got: ${stallErr}`);
-    verifySwappedBundle(greenApp, "0.9.4-test", expectNodeTeamId);
+    verifySwappedBundle(greenApp, TEST_TARGET_VERSION, expectNodeTeamId);
 
     // 2. 1-byte tampered archive
     let tamperErr = "";
@@ -1141,7 +1429,7 @@ async function main() {
       tamperErr = err instanceof Error ? err.message : String(err);
     }
     assert(/Minisign Ed25519 验签失败/.test(tamperErr), `GREEN-A2 tamper expected Minisign rejection, got: ${tamperErr}`);
-    verifySwappedBundle(greenApp, "0.9.4-test", expectNodeTeamId);
+    verifySwappedBundle(greenApp, TEST_TARGET_VERSION, expectNodeTeamId);
 
     // 3. HTTPS -> HTTP redirect downgrade
     const downgradeCheck = await headUpdater.checkDesktopUpdate(
@@ -1189,7 +1477,7 @@ async function main() {
       corruptErr = err instanceof Error ? err.message : String(err);
     }
     assert(corruptErr.length > 0, "GREEN-A2 corrupt tarball must throw");
-    verifySwappedBundle(greenApp, "0.9.4-test", expectNodeTeamId);
+    verifySwappedBundle(greenApp, TEST_TARGET_VERSION, expectNodeTeamId);
     const leftoverExtract = fs
       .readdirSync(greenDir)
       .filter((f) => f.startsWith(".GameStudio-update-extract-"));
@@ -1247,7 +1535,7 @@ async function main() {
       ...electronRes,
       durationMs: Date.now() - tGreenA4,
     };
-    console.log(`[GREEN-A4] real Electron net.request + IPC PASSED (${report.green.realElectronProcessIpc.durationMs}ms), prodPubkeyRejected=true, overrideSwap=0.9.4-test, stallAborted=true`);
+    console.log(`[GREEN-A4] real Electron net.request + IPC PASSED (${report.green.realElectronProcessIpc.durationMs}ms), prodPubkeyRejected=true, overrideSwap=${TEST_TARGET_VERSION}, stallAborted=true`);
 
     const live3900After = findListeningPid(3900);
     assert(live3900Before === live3900After, `SAFETY VIOLATION: live :3900 PID changed ${live3900Before} -> ${live3900After}`);
