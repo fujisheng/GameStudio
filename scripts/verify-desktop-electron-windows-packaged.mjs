@@ -647,6 +647,173 @@ export function derivePhaseETargetVersion(installedVersion) {
   return `${major}.${minor}.${patch + 1}-e2e`;
 }
 
+export function parsePhaseENsisReceipt(raw) {
+  const out = {};
+  for (const line of String(raw || "").split(/\r?\n/)) {
+    const idx = line.indexOf("=");
+    if (idx <= 0) continue;
+    const key = line.slice(0, idx).trim();
+    const val = line.slice(idx + 1).trim();
+    if (key) {
+      out[key] = key === "exitCode" ? Number.parseInt(val, 10) : val;
+    }
+  }
+  return out;
+}
+
+export function buildPhaseEMockNsisUpgradeScript({
+  outExe,
+  targetVersion,
+  receiptPath,
+  failExitCode = 0,
+  productName = "GameStudio",
+}) {
+  const esc = (v) => String(v).replace(/"/g, '$\\"');
+  const upgradeBody =
+    failExitCode > 0
+      ? `  SetErrorLevel ${Math.floor(failExitCode)}\n  Quit`
+      : [
+          `  WriteRegStr HKCU "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${esc(productName)}" "DisplayVersion" "${esc(targetVersion)}"`,
+          `  IfFileExists "$INSTDIR\\resources\\app\\package.json" 0 pkg_done`,
+          `    ClearErrors`,
+          `    IfFileExists "$INSTDIR\\resources\\server-runtime\\bin\\node.exe" 0 pkg_path_node`,
+          `      nsExec::ExecToStack '"$INSTDIR\\resources\\server-runtime\\bin\\node.exe" -e "const fs=require(String.fromCharCode(102,115));const p=process.argv[1];const d=JSON.parse(fs.readFileSync(p,String.fromCharCode(117,116,102,56)));d.version=process.argv[2];fs.writeFileSync(p,JSON.stringify(d,null,2));" "$INSTDIR\\resources\\app\\package.json" "${esc(targetVersion)}"'`,
+          `      Pop $0`,
+          `      Pop $1`,
+          `      IntCmp $0 0 pkg_done`,
+          `    pkg_path_node:`,
+          `      nsExec::ExecToStack 'node -e "const fs=require(String.fromCharCode(102,115));const p=process.argv[1];const d=JSON.parse(fs.readFileSync(p,String.fromCharCode(117,116,102,56)));d.version=process.argv[2];fs.writeFileSync(p,JSON.stringify(d,null,2));" "$INSTDIR\\resources\\app\\package.json" "${esc(targetVersion)}"'`,
+          `      Pop $0`,
+          `      Pop $1`,
+          `      IntCmp $0 0 pkg_done`,
+          `      SetErrorLevel 9`,
+          `      Quit`,
+          `  pkg_done:`,
+          `  SetErrorLevel 0`,
+        ].join("\n");
+
+  return `!include "FileFunc.nsh"
+Unicode True
+Name "${esc(productName)} Mock Upgrade ${esc(targetVersion)}"
+OutFile "${esc(outExe)}"
+RequestExecutionLevel user
+SilentInstall silent
+InstallDir "$LOCALAPPDATA\\Programs\\${esc(productName)}"
+
+Section "Install"
+  IfSilent 0 not_silent
+  \${GetParameters} $R0
+  ClearErrors
+  \${GetOptions} $R0 "/NORUN" $R1
+  IfErrors missing_norun norun_ok
+  not_silent:
+    SetErrorLevel 2
+    Quit
+  missing_norun:
+    SetErrorLevel 3
+    Quit
+  norun_ok:
+  FileOpen $R9 "${esc(receiptPath)}" w
+  FileWrite $R9 "targetVersion=${esc(targetVersion)}$\\r$\\n"
+  FileWrite $R9 "instDir=$INSTDIR$\\r$\\n"
+  FileWrite $R9 "params=$R0$\\r$\\n"
+  FileWrite $R9 "exitCode=${Math.floor(failExitCode)}$\\r$\\n"
+  FileClose $R9
+${upgradeBody}
+SectionEnd
+`;
+}
+
+export function buildWindowsJobObjectLauncherPs1({ exePath, args = [], receiptPath }) {
+  const escPs = (v) => String(v).replace(/'/g, "''");
+  const joinedArgs = args.map((a) => (/\s/.test(String(a)) ? `"${a}"` : String(a))).join(" ");
+  return `$ErrorActionPreference = 'Stop'
+$code = @'
+using System;
+using System.Runtime.InteropServices;
+public static class GsJobHarness {
+  [StructLayout(LayoutKind.Sequential)] public struct PROCESS_INFORMATION { public IntPtr hProcess; public IntPtr hThread; public uint dwProcessId; public uint dwThreadId; }
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct STARTUPINFO { public uint cb; public string lpReserved; public string lpDesktop; public string lpTitle; public uint dwX; public uint dwY; public uint dwXSize; public uint dwYSize; public uint dwXCountChars; public uint dwYCountChars; public uint dwFillAttribute; public uint dwFlags; public ushort wShowWindow; public ushort cbReserved2; public IntPtr lpReserved2; public IntPtr hStdInput; public IntPtr hStdOutput; public IntPtr hStdError; }
+  [StructLayout(LayoutKind.Sequential)] public struct JOBOBJECT_BASIC_LIMIT_INFORMATION { public long PerProcessUserTimeLimit; public long PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize; public UIntPtr MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass; public uint SchedulingClass; }
+  [StructLayout(LayoutKind.Sequential)] public struct IO_COUNTERS { public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount; }
+  [StructLayout(LayoutKind.Sequential)] public struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION { public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation; public IO_COUNTERS IoInfo; public UIntPtr ProcessMemoryLimit; public UIntPtr JobMemoryLimit; public UIntPtr PeakProcessMemoryUsed; public UIntPtr PeakJobMemoryUsed; }
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr CreateJobObject(IntPtr lpJobAttributes, string lpName);
+  [DllImport("kernel32.dll")] public static extern bool SetInformationJobObject(IntPtr hJob, int infoClass, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION info, int infoLength);
+  [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] public static extern bool CreateProcess(string lpApp, System.Text.StringBuilder lpCmd, IntPtr lpProcAttr, IntPtr lpThreadAttr, bool bInherit, uint dwFlags, IntPtr lpEnv, string lpCwd, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+  [DllImport("kernel32.dll")] public static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+  [DllImport("kernel32.dll")] public static extern bool IsProcessInJob(IntPtr hProcess, IntPtr hJob, out bool result);
+  [DllImport("kernel32.dll")] public static extern uint ResumeThread(IntPtr hThread);
+  [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMs);
+  [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr hObj);
+  public const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
+  public const uint JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x0800;
+  public const uint CREATE_SUSPENDED = 0x00000004;
+}
+'@
+Add-Type -TypeDefinition $code
+$hJob = [GsJobHarness]::CreateJobObject([IntPtr]::Zero, $null)
+$info = New-Object GsJobHarness+JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+$info.BasicLimitInformation.LimitFlags = [GsJobHarness]::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE -bor [GsJobHarness]::JOB_OBJECT_LIMIT_BREAKAWAY_OK
+[void][GsJobHarness]::SetInformationJobObject($hJob, 9, [ref]$info, [System.Runtime.InteropServices.Marshal]::SizeOf($info))
+$si = New-Object GsJobHarness+STARTUPINFO
+$si.cb = [System.Runtime.InteropServices.Marshal]::SizeOf($si)
+$pi = New-Object GsJobHarness+PROCESS_INFORMATION
+$cmd = New-Object System.Text.StringBuilder '"${escPs(exePath)}" ${escPs(joinedArgs)}'
+$ok = [GsJobHarness]::CreateProcess('${escPs(exePath)}', $cmd, [IntPtr]::Zero, [IntPtr]::Zero, $false, [GsJobHarness]::CREATE_SUSPENDED, [IntPtr]::Zero, $null, [ref]$si, [ref]$pi)
+if (-not $ok) { throw "CreateProcess failed" }
+$assigned = [GsJobHarness]::AssignProcessToJobObject($hJob, $pi.hProcess)
+$inJob = $false
+[void][GsJobHarness]::IsProcessInJob($pi.hProcess, $hJob, [ref]$inJob)
+[void][GsJobHarness]::ResumeThread($pi.hThread)
+$json = '{"pid":' + $pi.dwProcessId + ',"assigned":' + ($assigned.ToString().ToLower()) + ',"inJob":' + ($inJob.ToString().ToLower()) + '}'
+Set-Content -Path '${escPs(receiptPath)}' -Value $json -Encoding UTF8
+[void][GsJobHarness]::WaitForSingleObject($pi.hProcess, 120000)
+[void][GsJobHarness]::CloseHandle($pi.hThread)
+[void][GsJobHarness]::CloseHandle($pi.hProcess)
+[void][GsJobHarness]::CloseHandle($hJob)
+`;
+}
+
+function findMakensisForPhaseE() {
+  const candidates = [
+    process.env.MAKENSIS_PATH?.trim() || "",
+    "makensis",
+    "C:\\Program Files (x86)\\NSIS\\makensis.exe",
+    "C:\\Program Files\\NSIS\\makensis.exe",
+  ].filter(Boolean);
+  for (const bin of candidates) {
+    const res = spawnSync(bin, ["/VERSION"], { stdio: "ignore", windowsHide: true });
+    if (res.status === 0) return bin;
+  }
+  return null;
+}
+
+async function compileAndSignMockNsis({ workDir, targetVersion, kp, keyFile, failExitCode = 0 }) {
+  const makensis = findMakensisForPhaseE();
+  if (!makensis) {
+    throw new Error("Phase E2/E3 requires makensis on PATH or MAKENSIS_PATH to build real NSIS upgraders");
+  }
+  const tag = failExitCode > 0 ? `fail-${failExitCode}` : `ok-${targetVersion}`;
+  const nsiPath = path.join(workDir, `mock-${tag}.nsi`);
+  const outExe = path.join(workDir, `GameStudio_${targetVersion}_${tag}-setup.exe`);
+  const receiptPath = path.join(workDir, `nsis-receipt-${tag}.json`);
+  fs.writeFileSync(
+    nsiPath,
+    buildPhaseEMockNsisUpgradeScript({ outExe, targetVersion, receiptPath, failExitCode }),
+    "utf8",
+  );
+  const res = spawnSync(makensis, [nsiPath], { encoding: "utf8", windowsHide: true });
+  if (res.status !== 0 || !fs.existsSync(outExe)) {
+    throw new Error(`makensis failed (${res.status}): ${res.stdout || ""}\n${res.stderr || ""}`);
+  }
+  const installerBytes = fs.readFileSync(outExe);
+  const { signature } = await signFileWithMinisign(outExe, {
+    keyFile,
+    verifyPubkey: kp.publicKeyBase64,
+  });
+  return { outExe, installerBytes, signature, receiptPath };
+}
+
 export async function startMockWindowsUpdateReleaseServers({
   targetVersion,
   installerBytes,
@@ -2318,6 +2485,332 @@ async function main() {
         killPidForce(appE.proc.pid);
         await waitPidExit(appE.proc.pid, 5000);
       }
+    }
+
+    // Phase E2: Real exit handoff (relaunch: true, NO captureInstallerFile mock) under S1 standard & S2 Job Object
+    const e2Dir = path.join(workDir, "phase-e2-handoff");
+    fs.mkdirSync(e2Dir, { recursive: true });
+    const e2Results = {};
+    const s1Target = derivePhaseETargetVersion(installedAppVersion);
+    const s2Target = derivePhaseETargetVersion(s1Target);
+
+    for (const scenario of [
+      { key: "S1_standard", targetVersion: s1Target, useJobObject: false },
+      { key: "S2_jobObject", targetVersion: s2Target, useJobObject: true },
+    ]) {
+      const scDir = path.join(e2Dir, scenario.key);
+      const scData = path.join(scDir, "data");
+      const scUserData = path.join(scDir, "user-data");
+      fs.mkdirSync(scData, { recursive: true });
+      fs.mkdirSync(scUserData, { recursive: true });
+      lastDataDirForLogs = scData;
+
+      const built = await compileAndSignMockNsis({
+        workDir: scDir,
+        targetVersion: scenario.targetVersion,
+        kp: kpE,
+        keyFile: keyFileE,
+      });
+      const mockS = await startMockWindowsUpdateReleaseServers({
+        targetVersion: scenario.targetVersion,
+        installerBytes: built.installerBytes,
+        signature: built.signature,
+        tamperedBytes: Buffer.from(built.installerBytes),
+      });
+      activeServers.push({ closeAllConnections: () => undefined, close: () => void mockS.close() });
+      const portS = await getFreePort();
+      const cdpPortS = await getFreePort();
+      const childEnvS = {
+        ...process.env,
+        STUDIO_DATA_DIR: scData,
+        GAMESTUDIO_ELECTRON_USER_DATA_DIR: scUserData,
+        GAMESTUDIO_PORT: String(portS),
+        STUDIO_ADMIN_PASSWORD: adminPassword,
+        STUDIO_DISCOVERY_ENABLED: "false",
+        GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+        GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+        GAMESTUDIO_ELECTRON_START_HIDDEN: "1",
+        GAMESTUDIO_SUPPRESS_STARTUP_DIALOGS: "1",
+        GAMESTUDIO_TEST_UPDATER_ALLOW_OVERRIDES: "1",
+        GAMESTUDIO_TEST_UPDATER_PUBKEY_B64: kpE.publicKeyBase64,
+      };
+      let oldPidS = 0;
+      let jobLauncherProc = null;
+      let appS = null;
+      try {
+        if (scenario.useJobObject) {
+          const jobReceipt = path.join(scDir, "job-receipt.json");
+          const ps1Path = path.join(scDir, "launch-in-job.ps1");
+          fs.writeFileSync(
+            ps1Path,
+            buildWindowsJobObjectLauncherPs1({
+              exePath,
+              args: [`--remote-debugging-port=${cdpPortS}`],
+              receiptPath: jobReceipt,
+            }),
+            "utf8",
+          );
+          jobLauncherProc = spawn(
+            "powershell.exe",
+            ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ps1Path],
+            { env: childEnvS, cwd: workDir, stdio: "ignore", windowsHide: true },
+          );
+          const jrDeadline = Date.now() + 20_000;
+          while (Date.now() < jrDeadline && !fs.existsSync(jobReceipt)) await sleep(100);
+          const jr = JSON.parse(fs.readFileSync(jobReceipt, "utf8").replace(/^\uFEFF/, ""));
+          if (!jr.inJob) throw new Error(`Phase E2 ${scenario.key} expected IsProcessInJob=true`);
+          oldPidS = jr.pid;
+        } else {
+          appS = spawnTrackedExe(exePath, [`--remote-debugging-port=${cdpPortS}`], childEnvS, workDir);
+          oldPidS = appS.proc.pid;
+        }
+        trackedPids.add(oldPidS);
+        const hBefore = await waitForHealthz(
+          portS,
+          (h) => h.status === 200 && h.body?.status === "ok",
+          opts.timeoutMs,
+        );
+        if (hBefore.body?.pid) trackedPids.add(hBefore.body.pid);
+
+        const cdpS = await connectCdp(cdpPortS, 25_000);
+        cdpSessions.push(cdpS);
+        const brDeadline = Date.now() + 20_000;
+        while (Date.now() < brDeadline) {
+          const b = await cdpS.evalJson(`({ runtime: window.gsDesktop?.runtime ?? null })`).catch(() => null);
+          if (b?.runtime === "electron") break;
+          await sleep(200);
+        }
+
+        const installedRes = await cdpS.evalJson(
+          `window.gsDesktop.invoke("install_desktop_update", {
+            endpoints: [${JSON.stringify(mockS.manifestUrl)}],
+            relaunch: true,
+          })`,
+          true,
+        );
+        if (installedRes !== scenario.targetVersion) {
+          throw new Error(`Phase E2 ${scenario.key} returned ${installedRes}, expected ${scenario.targetVersion}`);
+        }
+        cdpS.ws.close();
+
+        const oldExited = await waitPidExit(oldPidS, 30_000);
+        if (!oldExited) throw new Error(`Phase E2 ${scenario.key} old PID ${oldPidS} did not exit`);
+
+        // Wait for NSIS receipt, new GameStudio.exe /healthz, and updated package.json
+        const hAfter = await waitForHealthz(
+          portS,
+          (h) => h.status === 200 && h.body?.status === "ok",
+          60_000,
+        );
+        if (hAfter.body?.pid) trackedPids.add(hAfter.body.pid);
+        if (!fs.existsSync(built.receiptPath)) {
+          throw new Error(`Phase E2 ${scenario.key} NSIS receipt missing`);
+        }
+        const nsisReceipt = parsePhaseENsisReceipt(fs.readFileSync(built.receiptPath, "utf8"));
+        if (!String(nsisReceipt.params || "").includes("/NORUN")) {
+          throw new Error(`Phase E2 ${scenario.key} NSIS missing /NORUN: ${JSON.stringify(nsisReceipt)}`);
+        }
+        const newPkg = JSON.parse(
+          fs.readFileSync(path.join(installDir, "resources", "app", "package.json"), "utf8"),
+        );
+        if (newPkg.version !== scenario.targetVersion) {
+          throw new Error(`Phase E2 ${scenario.key} package.json=${newPkg.version}, expected ${scenario.targetVersion}`);
+        }
+        const stateS = JSON.parse(
+          fs.readFileSync(path.join(scUserData, "updater-handoff-state.json"), "utf8"),
+        );
+        for (const reqPhase of [
+          "helper_ready",
+          "waiting_parent",
+          "applying",
+          "verifying_version",
+          "relaunching",
+          "succeeded",
+        ]) {
+          if (!stateS.phaseHistory?.includes(reqPhase)) {
+            throw new Error(`Phase E2 ${scenario.key} missing phase ${reqPhase}: ${JSON.stringify(stateS)}`);
+          }
+        }
+        const newProcs = listWin32Processes().filter(
+          (p) =>
+            String(p?.Name || "").toLowerCase() === "gamestudio.exe" &&
+            Number(p?.ProcessId) !== oldPidS,
+        );
+        if (newProcs.length === 0) {
+          throw new Error(`Phase E2 ${scenario.key} no new GameStudio.exe PID found after relaunch`);
+        }
+        e2Results[scenario.key] = {
+          ok: true,
+          oldPid: oldPidS,
+          newPid: Number(newProcs[0].ProcessId),
+          targetVersion: scenario.targetVersion,
+          phaseHistory: stateS.phaseHistory,
+          nsisReceipt,
+        };
+      } finally {
+        await mockS.close().catch(() => undefined);
+        killProcessesUnderDir(installDir);
+        if (jobLauncherProc?.pid) killPidForce(jobLauncherProc.pid);
+        if (appS?.proc?.pid) killPidForce(appS.proc.pid);
+        await sleep(500);
+      }
+    }
+    report.phases.phaseE2_realExitHandoff = { ok: true, scenarios: e2Results };
+
+    // Phase E3: Failure fallback relaunch (exit code 5) + forced helper spawn failure aborts quit
+    const e3Dir = path.join(workDir, "phase-e3-failure");
+    const e3Data = path.join(e3Dir, "data");
+    const e3UserData = path.join(e3Dir, "user-data");
+    fs.mkdirSync(e3Data, { recursive: true });
+    fs.mkdirSync(e3UserData, { recursive: true });
+    lastDataDirForLogs = e3Data;
+    const e3Target = derivePhaseETargetVersion(s2Target);
+    const builtFail = await compileAndSignMockNsis({
+      workDir: e3Dir,
+      targetVersion: e3Target,
+      kp: kpE,
+      keyFile: keyFileE,
+      failExitCode: 5,
+    });
+    const mockE3 = await startMockWindowsUpdateReleaseServers({
+      targetVersion: e3Target,
+      installerBytes: builtFail.installerBytes,
+      signature: builtFail.signature,
+      tamperedBytes: Buffer.from(builtFail.installerBytes),
+    });
+    activeServers.push({ closeAllConnections: () => undefined, close: () => void mockE3.close() });
+    const portE3 = await getFreePort();
+    const cdpPortE3 = await getFreePort();
+    const appE3 = spawnTrackedExe(
+      exePath,
+      [`--remote-debugging-port=${cdpPortE3}`],
+      {
+        ...process.env,
+        STUDIO_DATA_DIR: e3Data,
+        GAMESTUDIO_ELECTRON_USER_DATA_DIR: e3UserData,
+        GAMESTUDIO_PORT: String(portE3),
+        STUDIO_ADMIN_PASSWORD: adminPassword,
+        STUDIO_DISCOVERY_ENABLED: "false",
+        GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+        GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+        GAMESTUDIO_ELECTRON_START_HIDDEN: "1",
+        GAMESTUDIO_SUPPRESS_STARTUP_DIALOGS: "1",
+        GAMESTUDIO_TEST_UPDATER_ALLOW_OVERRIDES: "1",
+        GAMESTUDIO_TEST_UPDATER_PUBKEY_B64: kpE.publicKeyBase64,
+      },
+      workDir,
+    );
+    try {
+      await waitForHealthz(portE3, (h) => h.status === 200 && h.body?.status === "ok", opts.timeoutMs);
+      const cdpE3 = await connectCdp(cdpPortE3, 25_000);
+      cdpSessions.push(cdpE3);
+      const brDeadlineE3 = Date.now() + 20_000;
+      while (Date.now() < brDeadlineE3) {
+        const b = await cdpE3.evalJson(`({ runtime: window.gsDesktop?.runtime ?? null })`).catch(() => null);
+        if (b?.runtime === "electron") break;
+        await sleep(200);
+      }
+      await cdpE3.evalJson(
+        `window.gsDesktop.invoke("install_desktop_update", {
+          endpoints: [${JSON.stringify(mockE3.manifestUrl)}],
+          relaunch: true,
+        })`,
+        true,
+      );
+      cdpE3.ws.close();
+      await waitPidExit(appE3.proc.pid, 30_000);
+
+      // Old app MUST automatically relaunch so user never sees an empty desktop!
+      await waitForHealthz(portE3, (h) => h.status === 200 && h.body?.status === "ok", 60_000);
+      const stateE3 = JSON.parse(
+        fs.readFileSync(path.join(e3UserData, "updater-handoff-state.json"), "utf8"),
+      );
+      if (stateE3.phase !== "failed" || stateE3.acknowledged !== false) {
+        throw new Error(`Phase E3a expected failed unacknowledged state: ${JSON.stringify(stateE3)}`);
+      }
+      if (!stateE3.errorLogPath || !fs.existsSync(stateE3.errorLogPath)) {
+        throw new Error(`Phase E3a missing Item-129 error log: ${JSON.stringify(stateE3)}`);
+      }
+      if (!stateE3.stagedArtifactPath || !fs.existsSync(stateE3.stagedArtifactPath)) {
+        throw new Error(`Phase E3a staged installer was unexpectedly deleted: ${JSON.stringify(stateE3)}`);
+      }
+
+      // E3b: Forced handoff spawn failure aborts quit and keeps parent alive
+      killProcessesUnderDir(installDir);
+      await sleep(500);
+      const cdpPortE3b = await getFreePort();
+      const portE3b = await getFreePort();
+      const appE3b = spawnTrackedExe(
+        exePath,
+        [`--remote-debugging-port=${cdpPortE3b}`],
+        {
+          ...process.env,
+          STUDIO_DATA_DIR: e3Data,
+          GAMESTUDIO_ELECTRON_USER_DATA_DIR: e3UserData,
+          GAMESTUDIO_PORT: String(portE3b),
+          STUDIO_ADMIN_PASSWORD: adminPassword,
+          STUDIO_DISCOVERY_ENABLED: "false",
+          GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+          GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+          GAMESTUDIO_ELECTRON_START_HIDDEN: "1",
+          GAMESTUDIO_SUPPRESS_STARTUP_DIALOGS: "1",
+          GAMESTUDIO_TEST_UPDATER_ALLOW_OVERRIDES: "1",
+          GAMESTUDIO_TEST_UPDATER_PUBKEY_B64: kpE.publicKeyBase64,
+          GAMESTUDIO_TEST_UPDATER_FORCE_HANDOFF_SPAWN_FAIL: "1",
+          GAMESTUDIO_TEST_UPDATER_HANDOFF_TIMEOUT_MS: "800",
+        },
+        workDir,
+      );
+      try {
+        await waitForHealthz(portE3b, (h) => h.status === 200 && h.body?.status === "ok", opts.timeoutMs);
+        const cdpE3b = await connectCdp(cdpPortE3b, 25_000);
+        cdpSessions.push(cdpE3b);
+        const brDeadlineE3b = Date.now() + 20_000;
+        while (Date.now() < brDeadlineE3b) {
+          const b = await cdpE3b.evalJson(`({ runtime: window.gsDesktop?.runtime ?? null })`).catch(() => null);
+          if (b?.runtime === "electron") break;
+          await sleep(200);
+        }
+        const abortErr = await cdpE3b.evalJson(
+          `(async () => {
+            try {
+              await window.gsDesktop.invoke("install_desktop_update", {
+                endpoints: [${JSON.stringify(mockE3.manifestUrl)}],
+                relaunch: true,
+              });
+              return "UNEXPECTED_SUCCESS";
+            } catch (err) {
+              return err && err.message ? err.message : String(err);
+            }
+          })()`,
+          true,
+        );
+        if (!/HANDOFF_SPAWN_FAILED|交接/.test(String(abortErr))) {
+          throw new Error(`Phase E3b expected HANDOFF_SPAWN_FAILED, got ${abortErr}`);
+        }
+        await sleep(1200);
+        if (!isPidAlive(appE3b.proc.pid)) {
+          throw new Error("Phase E3b parent process unexpectedly exited after handshake failure!");
+        }
+        const stQuery = await cdpE3b.evalJson(
+          `window.gsDesktop.invoke("get_desktop_update_handoff_state")`,
+        );
+        if (stQuery?.phase !== "failed") {
+          throw new Error(`Phase E3b expected failed state via IPC: ${JSON.stringify(stQuery)}`);
+        }
+        await cdpE3b.evalJson(`window.gsDesktop.invoke("dismiss_desktop_update_handoff_state")`);
+        report.phases.phaseE3_failureFallbackAndHandshakeAbort = {
+          ok: true,
+          exitCode5FallbackRelaunched: true,
+          errorLogPath: stateE3.errorLogPath,
+          forcedSpawnFailAbortedQuit: true,
+        };
+      } finally {
+        if (appE3b.proc.pid) killPidForce(appE3b.proc.pid);
+      }
+    } finally {
+      await mockE3.close().catch(() => undefined);
+      killProcessesUnderDir(installDir);
     }
 
     report.ok = true;

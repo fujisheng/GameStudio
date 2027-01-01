@@ -7,16 +7,18 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_MINISIGN_PUBKEY_B64 } from "../src/contracts.js";
 import { compareSemverStrings, isInstallDirWritable } from "../src/paths.js";
 import {
-  buildWindowsDelayedInstallerCommand,
+  buildWindowsNsisSilentSpawnSpec,
   generateSyntheticMinisignKeypair,
   installDesktopUpdate,
-  installWindowsNsisPassive,
   signMinisignSynthetic,
   verifyMinisignSignature,
 } from "../src/updater.js";
 import { generateWindowsNsisScript } from "../scripts/package-win.mjs";
 import {
+  buildPhaseEMockNsisUpgradeScript,
+  buildWindowsJobObjectLauncherPs1,
   derivePhaseETargetVersion,
+  parsePhaseENsisReceipt,
   startMockWindowsUpdateReleaseServers,
   verifyPhaseEUpdateCapture,
 } from "../../../scripts/verify-desktop-electron-windows-packaged.mjs";
@@ -155,7 +157,7 @@ describe("Windows auto-update E2E regression & Phase E helpers", () => {
     }
   });
 
-  it("prevents NSIS self-termination and encodes Unicode/space/apostrophe installer paths with EBUSY retry", async () => {
+  it("prevents NSIS self-termination and builds Scheme B verbatim /S /NORUN /D= args plus Phase E2/E3 harness builders", async () => {
     const nsis = generateWindowsNsisScript({
       version: "0.9.3",
       archTag: "x64",
@@ -173,43 +175,57 @@ describe("Windows auto-update E2E regression & Phase E helpers", () => {
     expect(cleanupPs1).toContain("$desktopPids.Contains($procId)");
 
     const unicodePath = "C:\\Users\\测试 用户\\AppData\\Local\\GameStudio's Update\\GameStudio_0.9.4_x64-setup.exe";
-    const cmd = buildWindowsDelayedInstallerCommand({
+    const installDir = "C:\\Users\\测试 用户\\AppData\\Local\\Programs\\GameStudio";
+    const spec = buildWindowsNsisSilentSpawnSpec({
       installerPath: unicodePath,
-      parentPid: 54321,
-      waitTimeoutMs: 15_000,
+      installDir,
+      cwd: "C:\\Users\\测试 用户\\staging",
     });
-    expect(cmd.args).toContain("-EncodedCommand");
-    const decoded = Buffer.from(cmd.args[cmd.args.length - 1]!, "base64").toString("utf16le");
-    expect(decoded).toContain("C:\\Users\\测试 用户\\AppData\\Local\\GameStudio''s Update\\GameStudio_0.9.4_x64-setup.exe");
-    expect(decoded).toContain("54321");
-    expect(decoded).toContain("/S");
+    expect(spec.windowsVerbatimArguments).toBe(true);
+    expect(spec.windowsHide).toBe(true);
+    expect(spec.args).toEqual(["/S", "/NORUN", `/D=${installDir}`]);
 
-    let attempts = 0;
-    await installWindowsNsisPassive(unicodePath, {
-      waitForPid: 54321,
-      retryDelayMs: 5,
-      spawnImpl: (() => {
-        attempts += 1;
-        const handlers = new Map<string, (...args: unknown[]) => void>();
-        const child = {
-          once: (ev: string, fn: (...args: unknown[]) => void) => {
-            handlers.set(ev, fn);
-            return child;
-          },
-          unref: () => undefined,
-        };
-        setImmediate(() => {
-          if (attempts === 1) {
-            const err = Object.assign(new Error("EBUSY"), { code: "EBUSY" });
-            handlers.get("error")?.(err);
-          } else {
-            handlers.get("spawn")?.();
-          }
-        });
-        return child;
-      }) as unknown as typeof import("node:child_process").spawn,
+    const mockNsisOk = buildPhaseEMockNsisUpgradeScript({
+      outExe: "C:\\tmp\\mock-ok.exe",
+      targetVersion: "0.9.7-e2e",
+      receiptPath: "C:\\tmp\\receipt.json",
     });
-    expect(attempts).toBe(2);
+    expect(mockNsisOk).toContain("IfSilent");
+    expect(mockNsisOk).toContain('"/NORUN"');
+    expect(mockNsisOk).toContain("0.9.7-e2e");
+    expect(mockNsisOk).toContain("DisplayVersion");
+
+    const mockNsisFail = buildPhaseEMockNsisUpgradeScript({
+      outExe: "C:\\tmp\\mock-fail.exe",
+      targetVersion: "0.9.8-e2e",
+      receiptPath: "C:\\tmp\\fail-receipt.txt",
+      failExitCode: 5,
+    });
+    expect(mockNsisFail).toContain("SetErrorLevel 5");
+    expect(mockNsisFail).toContain("Quit");
+    expect(mockNsisFail).not.toContain("Abort ");
+
+    const parsedReceipt = parsePhaseENsisReceipt(
+      "targetVersion=0.9.7-e2e\r\ninstDir=C:\\Users\\测试 用户\\GameStudio\r\nparams=/S /NORUN /D=C:\\Users\\测试 用户\\GameStudio\r\nexitCode=0\r\n",
+    );
+    expect(parsedReceipt).toEqual({
+      targetVersion: "0.9.7-e2e",
+      instDir: "C:\\Users\\测试 用户\\GameStudio",
+      params: "/S /NORUN /D=C:\\Users\\测试 用户\\GameStudio",
+      exitCode: 0,
+    });
+
+    const jobPs1 = buildWindowsJobObjectLauncherPs1({
+      exePath: "C:\\App\\GameStudio.exe",
+      args: ["--remote-debugging-port=9222"],
+      receiptPath: "C:\\tmp\\job-receipt.json",
+    });
+    expect(jobPs1).toContain("JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE");
+    expect(jobPs1).toContain("JOB_OBJECT_LIMIT_BREAKAWAY_OK");
+    expect(jobPs1).toContain("System.Text.StringBuilder");
+    expect(jobPs1).toContain("AssignProcessToJobObject");
+    expect(jobPs1).toContain("IsProcessInJob");
+    expect(jobPs1).toContain("CloseHandle");
   });
 
   it("derives Phase E target version strictly newer than any installed SemVer version", () => {

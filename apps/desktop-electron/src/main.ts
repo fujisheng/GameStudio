@@ -51,7 +51,15 @@ import {
 } from "./single-instance.js";
 import { handleGameStudioProtocolRequest } from "./static-protocol.js";
 import { TrayController, installApplicationMenu } from "./tray-and-menu.js";
-import { UnityNativeSurfaceController } from "./unity-surface.js";
+import {
+  UnityNativeSurfaceController,
+  tryLoadWindowsProcessSpawner,
+} from "./unity-surface.js";
+import {
+  dismissUpdateHandoffState,
+  readUpdateHandoffState,
+  reconcileUpdateHandoffStateOnStartup,
+} from "./updater-handoff.js";
 import {
   checkDesktopUpdate,
   cleanupStaleStagingFiles,
@@ -183,10 +191,19 @@ async function bootstrap(): Promise<void> {
   if (BOOTSTRAP_STORAGE.migrationHint) {
     appendDesktopLaunchLog(GUI_DATA_DIR, BOOTSTRAP_STORAGE.migrationHint);
   }
+  const updaterStagingDir = path.join(USER_DATA_DIR, "updater-staging");
   try {
-    cleanupStaleStagingFiles(path.join(USER_DATA_DIR, "updater-staging"));
+    const reconciled = reconcileUpdateHandoffStateOnStartup({
+      userDataDir: USER_DATA_DIR,
+      dataDir: DATA_DIR,
+      stagingDir: updaterStagingDir,
+      currentVersion: appVersion,
+    });
+    cleanupStaleStagingFiles(updaterStagingDir, {
+      preservePaths: reconciled.preservePaths,
+    });
   } catch {
-    // best-effort staging cleanup
+    // best-effort staging reconciliation & cleanup
   }
 
   const resourceDir = app.isPackaged ? process.resourcesPath : null;
@@ -437,7 +454,18 @@ async function bootstrap(): Promise<void> {
       await browserManager.flushCookies();
       await windowController.relaunchInPlace({
         dataDir: GUI_DATA_DIR,
+        userDataDir: USER_DATA_DIR,
+        stagingDir: updaterStagingDir,
+        resourceDir,
+        studioRoot: resolvedRoot?.root ?? null,
+        nativeSpawner:
+          process.platform === "win32"
+            ? tryLoadWindowsProcessSpawner({ resourceDir, appDir: APP_DIR }).spawner
+            : null,
         releaseInstanceLock: releaseLock,
+        shutdownAndExit: (code) => {
+          void quitCoordinator.shutdownAndExit(code);
+        },
       });
     },
     bootstrapLocalDesktopSession: (args) =>
@@ -524,7 +552,21 @@ async function bootstrap(): Promise<void> {
         ...(testOverrides.allowed && testOverrides.maxRetriesOverride !== undefined
           ? { maxRetries: testOverrides.maxRetriesOverride }
           : {}),
-        stagingDir: path.join(USER_DATA_DIR, "updater-staging"),
+        ...(testOverrides.allowed && testOverrides.handoffTimeoutMsOverride !== undefined
+          ? { handoffTimeoutMs: testOverrides.handoffTimeoutMsOverride }
+          : {}),
+        ...(testOverrides.allowed && testOverrides.forceHandoffSpawnFail
+          ? { forceHandoffSpawnFail: true }
+          : {}),
+        userDataDir: USER_DATA_DIR,
+        dataDir: DATA_DIR,
+        resourceDir,
+        studioRoot: resolvedRoot?.root ?? null,
+        nativeSpawner:
+          process.platform === "win32"
+            ? tryLoadWindowsProcessSpawner({ resourceDir, appDir: APP_DIR }).spawner
+            : null,
+        stagingDir: updaterStagingDir,
         targetAppPath:
           testOverrides.allowed && testOverrides.targetAppPathOverride
             ? testOverrides.targetAppPathOverride
@@ -567,35 +609,35 @@ async function bootstrap(): Promise<void> {
           await releaseLock().catch(() => undefined);
         },
         quitForExternalInstaller: () => {
-          void quitCoordinator.shutdownAndExit(0);
-        },
-        relaunch: () => {
-          void (async () => {
-            await browserManager.flushCookies().catch(() => undefined);
-            await Promise.race([
-              Promise.allSettled([
-                Promise.resolve().then(() => browserManager.stopAll()),
-                Promise.resolve().then(() => browserBridgeServer.stop()),
-              ]),
-              new Promise((r) => setTimeout(r, 2500)),
-            ]);
-            try {
-              passwordVault.close();
-            } catch {
-              // ignore
-            }
-            try {
-              trayController?.destroy();
-            } catch {
-              // ignore
-            }
-            await windowController.relaunchInPlace({
-              dataDir: GUI_DATA_DIR,
-              releaseInstanceLock: releaseLock,
-            });
-          })();
+          setTimeout(() => {
+            void quitCoordinator.shutdownAndExit(0);
+          }, 30);
         },
       });
+    },
+    getDesktopUpdateHandoffState: () => readUpdateHandoffState(USER_DATA_DIR),
+    dismissDesktopUpdateHandoffState: () => {
+      const res = dismissUpdateHandoffState(USER_DATA_DIR);
+      try {
+        cleanupStaleStagingFiles(updaterStagingDir, { maxAgeMs: 60 * 60 * 1000 });
+      } catch {
+        // best-effort
+      }
+      return res;
+    },
+    openDesktopUpdateErrorLogDir: async () => {
+      const logsDir = path.join(DATA_DIR, "logs");
+      try {
+        fs.mkdirSync(logsDir, { recursive: true });
+        const errMsg = await shell.openPath(logsDir);
+        return { ok: !errMsg, path: logsDir, error: errMsg || null };
+      } catch (err) {
+        return {
+          ok: false,
+          path: logsDir,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
     },
     setTrayBadge: (count) => trayController?.setBadge(count),
     sendNativeNotification: (title, body) => {

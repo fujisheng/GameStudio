@@ -360,50 +360,24 @@ async function main() {
     report.green.nsisNoSelfKill = { ok: true, nsisNoTreeKill: true, cleanupProtectsAncestorsAndDesktop: true };
     console.log(`[GREEN-W4] NSIS /F (no /T) + windows-cleanup-servers.ps1 $ancestorPids/$desktopPids guards PASSED`);
 
-    // GREEN-W5: PowerShell -EncodedCommand with Chinese, spaces, and apostrophe + EBUSY retry
+    // GREEN-W5: Scheme B zero-PowerShell verbatim NSIS /S /NORUN /D= args & static guard
     const testWinPath = "C:\\Users\\测试 用户\\AppData\\Local\\GameStudio's Update\\GameStudio_0.9.4_x64-setup.exe";
-    const psCmd = headUpdater.buildWindowsDelayedInstallerCommand({
+    const testInstallDir = "C:\\Users\\测试 用户\\AppData\\Local\\Programs\\GameStudio";
+    const nsisSpec = headUpdater.buildWindowsNsisSilentSpawnSpec({
       installerPath: testWinPath,
-      parentPid: 54321,
-      waitTimeoutMs: 15_000,
+      installDir: testInstallDir,
+      cwd: "C:\\Users\\测试 用户\\staging",
     });
-    assert(psCmd.executable === "powershell.exe", `Unexpected executable: ${psCmd.executable}`);
-    assert(psCmd.args.includes("-EncodedCommand"), "Missing -EncodedCommand");
-    const decodedPs = Buffer.from(psCmd.args[psCmd.args.length - 1], "base64").toString("utf16le");
-    assert(decodedPs.includes("C:\\Users\\测试 用户\\AppData\\Local\\GameStudio''s Update\\GameStudio_0.9.4_x64-setup.exe"), `Decoded PS missing escaped Unicode path: ${decodedPs}`);
-    assert(decodedPs.includes("$parentPid = 54321"), `Decoded PS missing parentPid: ${decodedPs}`);
-    assert(decodedPs.includes("Start-Process -FilePath $installer -ArgumentList '/S'"), `Decoded PS missing /S start: ${decodedPs}`);
-
-    let spawnAttempts = 0;
-    const fakeSpawn = () => {
-      spawnAttempts += 1;
-      const listeners = new Map();
-      const child = {
-        once: (ev, fn) => {
-          listeners.set(ev, fn);
-          return child;
-        },
-        unref: () => undefined,
-      };
-      setImmediate(() => {
-        if (spawnAttempts === 1) {
-          const err = new Error("EBUSY: resource busy");
-          err.code = "EBUSY";
-          listeners.get("error")?.(err);
-        } else {
-          listeners.get("spawn")?.();
-        }
-      });
-      return child;
-    };
-    await headUpdater.installWindowsNsisPassive(testWinPath, {
-      waitForPid: 54321,
-      spawnImpl: fakeSpawn,
-      retryDelayMs: 10,
-    });
-    assert(spawnAttempts === 2, `GREEN-W5 expected 2 spawn attempts after EBUSY, got ${spawnAttempts}`);
-    report.green.delayedEncodedCommandAndEbusyRetry = { ok: true, spawnAttempts, decodedScript: decodedPs };
-    console.log(`[GREEN-W5] PowerShell -EncodedCommand Unicode/space/apostrophe + EBUSY retry PASSED (attempts=${spawnAttempts})`);
+    assert(nsisSpec.windowsVerbatimArguments === true, "Missing windowsVerbatimArguments");
+    assert(nsisSpec.windowsHide === true, "Missing windowsHide");
+    assert(
+      nsisSpec.args[0] === "/S" &&
+        nsisSpec.args[1] === "/NORUN" &&
+        nsisSpec.args[2] === `/D=${testInstallDir}`,
+      `Unexpected NSIS args: ${JSON.stringify(nsisSpec.args)}`,
+    );
+    report.green.schemeBZeroPowerShellNsisArgs = { ok: true, nsisSpec };
+    console.log(`[GREEN-W5] Scheme B zero-PowerShell verbatim /S /NORUN /D= args PASSED`);
 
     // GREEN-W6: Real production v0.9.3 Windows setup.exe + .sig + latest.json + 1-byte tamper rejection
     const v093Exe = path.join(AUDIT_V093_DIR, "GameStudio_0.9.3_x64-setup.exe");

@@ -1143,4 +1143,152 @@ describe("Unified Client Update Manager (LAN -> Mirror -> GitHub, L1/L2, Rollbac
     expect(within(toast).getByTestId("native-update-manual-link")).toBeInTheDocument();
     expect(within(toast).getByTestId("native-update-error-details")).toBeInTheDocument();
   });
+
+  it("renders startup handoff failure banner in settings card and toast with retry, open error log dir, and dismiss actions", async () => {
+    let dismissed = false;
+    const invokeSpy = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_desktop_runtime_info") {
+        return {
+          serverUrl: "http://127.0.0.1:3900",
+          managedServer: true,
+          appVersion: "0.9.4",
+          localServerAvailable: true,
+          localServerRunning: true,
+        };
+      }
+      if (cmd === "get_desktop_update_handoff_state") {
+        if (dismissed) {
+          return {
+            handoffId: "h-fail-ui",
+            platform: "win32",
+            fromVersion: "0.9.4",
+            targetVersion: "0.9.6",
+            phase: "failed",
+            helperPid: 1234,
+            stagedArtifactPath: "C:\\staging\\update-0.9.6-setup.exe",
+            stagedSignature: "sig-ok",
+            errorCode: "INSTALLER_EXIT_NONZERO",
+            errorMessage: "安装器退出码非零 (5)",
+            errorLogPath: "C:\\data\\logs\\error-2027-01-01.ndjson",
+            updatedAt: "2027-01-01T10:00:00.000Z",
+            acknowledged: true,
+          };
+        }
+        return {
+          handoffId: "h-fail-ui",
+          platform: "win32",
+          fromVersion: "0.9.4",
+          targetVersion: "0.9.6",
+          phase: "failed",
+          helperPid: 1234,
+          stagedArtifactPath: "C:\\staging\\update-0.9.6-setup.exe",
+          stagedSignature: "sig-ok",
+          errorCode: "INSTALLER_EXIT_NONZERO",
+          errorMessage: "安装器退出码非零 (5)",
+          errorLogPath: "C:\\data\\logs\\error-2027-01-01.ndjson",
+          updatedAt: "2027-01-01T10:00:00.000Z",
+          acknowledged: false,
+        };
+      }
+      if (cmd === "open_desktop_update_error_log_dir") {
+        return { ok: true, path: "C:\\data\\logs", error: null };
+      }
+      if (cmd === "dismiss_desktop_update_handoff_state") {
+        dismissed = true;
+        return { ok: true };
+      }
+      if (cmd === "install_desktop_update") {
+        expect(args?.reuseStagedArtifact).toBe(true);
+        return "0.9.6";
+      }
+      return null;
+    });
+
+    (window as unknown as Record<string, unknown>).gsDesktop = {
+      runtime: "electron",
+      platform: "win32",
+      arch: "x64",
+      versions: { electron: "45.8.2", chrome: "156.0.0.0", node: "22.24.0" },
+      invoke: invokeSpy,
+      listen: () => () => undefined,
+    };
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/updates/status")) {
+        return new Response(
+          JSON.stringify({
+            serverVersion: "0.9.4",
+            channel: "stable",
+            hasDesktopLatest: false,
+            hasMobileManifest: false,
+            desktopLatest: null,
+            mobileManifest: null,
+            history: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          status: "ok",
+          serverVersion: "0.9.4",
+          uptimeSec: 60,
+          runnersOnline: 0,
+          serverStartedAt: Date.now() - 60000,
+          loadedWebBuildId: "b45",
+          webBuildId: "b45",
+          buildMismatch: false,
+          serverCodeStale: false,
+          pendingMigrationsCount: 0,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+
+    const user = userEvent.setup();
+    const { unmount } = render(<UpdateDistributionSettingsCard canManage={true} />);
+    const banner = await screen.findByTestId("update-handoff-failure-banner");
+    expect(banner.textContent).toContain("0.9.6");
+    expect(banner.textContent).toContain("error-2027-01-01.ndjson");
+
+    await user.click(within(banner).getByTestId("update-handoff-open-log-btn"));
+    await waitFor(() => {
+      expect(invokeSpy).toHaveBeenCalledWith("open_desktop_update_error_log_dir", undefined);
+    });
+
+    await user.click(within(banner).getByTestId("update-handoff-retry-btn"));
+    await waitFor(() => {
+      expect(invokeSpy).toHaveBeenCalledWith(
+        "install_desktop_update",
+        expect.objectContaining({
+          reuseStagedArtifact: true,
+          expectedVersion: "0.9.6",
+          relaunch: true,
+        }),
+      );
+    });
+
+    await user.click(within(banner).getByTestId("update-handoff-dismiss-btn"));
+    await waitFor(() => {
+      expect(invokeSpy).toHaveBeenCalledWith("dismiss_desktop_update_handoff_state", undefined);
+      expect(screen.queryByTestId("update-handoff-failure-banner")).toBeNull();
+    });
+    unmount();
+
+    // Toast also displays unacknowledged failure state when no new update check is active
+    dismissed = false;
+    window.localStorage.setItem(
+      "gamestudio_update_prefs_v1",
+      JSON.stringify({ autoCheck: false }),
+    );
+    render(<NativeUpdateToast serverVersion="0.9.4" />);
+    const toast = await screen.findByTestId("native-update-handoff-failure-toast");
+    expect(toast.textContent).toContain("0.9.6");
+    await user.click(within(toast).getByTestId("native-update-handoff-dismiss-btn"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("native-update-handoff-failure-toast")).toBeNull();
+    });
+    delete (window as unknown as Record<string, unknown>).gsDesktop;
+  });
 });

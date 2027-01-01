@@ -53,14 +53,18 @@ import {
   buildUpdateSources,
   checkForUpdates,
   clearBlacklistedUpdateVersions,
+  dismissDesktopUpdateHandoffState,
   formatUpdateError,
   getBlacklistedUpdateVersions,
+  getDesktopUpdateHandoffState,
   getInstalledMobileAppInfo,
   loadUpdatePreferences,
   openAndroidUnknownSourcesSettings,
+  openDesktopUpdateErrorLogDir,
   rollbackMobileWebBundle,
   saveUpdatePreferences,
   subscribeMobileUpdateProgress,
+  type DesktopUpdateHandoffState,
   type FormattedUpdateError,
   type InstalledMobileAppInfo,
   type UpdateCheckOutcome,
@@ -141,6 +145,7 @@ export function UpdateDistributionSettingsCard({
     null,
   );
   const [applyErrorInfo, setApplyErrorInfo] = useState<FormattedUpdateError | null>(null);
+  const [handoffState, setHandoffState] = useState<DesktopUpdateHandoffState | null>(null);
   const [rollingBack, setRollingBack] = useState(false);
   const [syncingGithub, setSyncingGithub] = useState(false);
   const [selectedHistoryId, setSelectedHistoryId] = useState("");
@@ -223,6 +228,56 @@ export function UpdateDistributionSettingsCard({
   useEffect(() => {
     void loadServerUpdateStatus(prefs.channel);
   }, [loadServerUpdateStatus, prefs.channel]);
+
+  useEffect(() => {
+    if (!isDesktop) return;
+    let cancelled = false;
+    void getDesktopUpdateHandoffState().then((st) => {
+      if (!cancelled) setHandoffState(st);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDesktop]);
+
+  const handleRetryStagedHandoff = async () => {
+    if (!handoffState) return;
+    setApplying(true);
+    setApplyErrorInfo(null);
+    try {
+      await applyDesktopUpdate({
+        channel: prefs.channel,
+        mirrorBaseUrl: prefs.mirrorBaseUrl,
+        githubRepo: prefs.githubRepo,
+        preferredEndpoint: handoffState.stagedEndpoint ?? null,
+        expectedVersion: handoffState.targetVersion || null,
+        relaunch: true,
+        reuseStagedArtifact: true,
+      });
+    } catch (err) {
+      const formatted = formatUpdateError(err);
+      setApplyErrorInfo(formatted);
+      onError?.(formatted.summary);
+      const latest = await getDesktopUpdateHandoffState();
+      if (latest) setHandoffState(latest);
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const handleDismissHandoffFailure = async () => {
+    const ok = await dismissDesktopUpdateHandoffState();
+    if (ok) {
+      setHandoffState((prev) => (prev ? { ...prev, acknowledged: true } : null));
+    }
+  };
+
+  const handleOpenErrorLogDir = async () => {
+    const res = await openDesktopUpdateErrorLogDir();
+    if (!res.ok) {
+      onError?.(res.error || "无法打开错误日志目录");
+    }
+  };
 
   useEffect(() => {
     if (!isDesktop) return;
@@ -774,6 +829,57 @@ export function UpdateDistributionSettingsCard({
             className="gs-callout-success px-4 py-2 text-[11px] text-[var(--gs-text)]"
           >
             {updateProgressText}
+          </div>
+        )}
+        {handoffState?.phase === "failed" && !handoffState.acknowledged && (
+          <div
+            data-testid="update-handoff-failure-banner"
+            className="gs-callout-warning space-y-1 px-4 py-2 text-[11px]"
+          >
+            <div className="font-medium text-[var(--gs-danger)]">
+              上次更新至 v{handoffState.targetVersion} 未完成
+              {handoffState.errorMessage ? `：${handoffState.errorMessage}` : ""}
+            </div>
+            {handoffState.errorLogPath && (
+              <div className="truncate font-mono text-[11px] gs-text-muted">
+                错误日志：{handoffState.errorLogPath}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-3 gs-text-muted">
+              <button
+                type="button"
+                data-testid="update-handoff-retry-btn"
+                disabled={applying}
+                className="underline hover:text-[var(--gs-text)] disabled:opacity-60"
+                onClick={() => void handleRetryStagedHandoff()}
+              >
+                重试安装
+              </button>
+              <button
+                type="button"
+                data-testid="update-handoff-open-log-btn"
+                className="underline hover:text-[var(--gs-text)]"
+                onClick={() => void handleOpenErrorLogDir()}
+              >
+                打开错误日志目录
+              </button>
+              <a
+                href={buildGithubReleasesUrl(prefs.githubRepo)}
+                target="_blank"
+                rel="noreferrer"
+                className="underline hover:text-[var(--gs-text)]"
+              >
+                手动下载
+              </a>
+              <button
+                type="button"
+                data-testid="update-handoff-dismiss-btn"
+                className="underline hover:text-[var(--gs-text)]"
+                onClick={() => void handleDismissHandoffFailure()}
+              >
+                忽略
+              </button>
+            </div>
           </div>
         )}
         {applyErrorInfo && (
