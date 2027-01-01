@@ -441,7 +441,9 @@ describe("Handoff state machine, readiness handshake & startup reconciliation", 
 });
 
 describe("Real handoff worker execution (synthetic installer & macOS open mocks)", () => {
-  it("runs windows_nsis_upgrade success path: waits parent, passes /S /NORUN /D=, verifies version, relaunches new app, cleans staging", async () => {
+  // POSIX #!/bin/sh mock executables require shell-less execve; real Windows PE
+  // execution is verified end-to-end by verify-desktop-electron-windows-packaged.mjs Phase E2/E3.
+  it.skipIf(process.platform === "win32")("runs windows_nsis_upgrade success path: waits parent, passes /S /NORUN /D=, verifies version, relaunches new app, cleans staging", async () => {
     const work = mkTempDir("gs-worker-win-ok-");
     const userDataDir = path.join(work, "user-data");
     const dataDir = path.join(work, "data");
@@ -544,7 +546,7 @@ exit 0
     expect(fs.existsSync(path.join(dataDir, "logs"))).toBe(false);
   });
 
-  it("handles installer exit code 5 and version mismatch by writing Item-129 error log, preserving staged installer, and auto-relaunching old app", async () => {
+  it.skipIf(process.platform === "win32")("handles installer exit code 5 and version mismatch by writing Item-129 error log, preserving staged installer, and auto-relaunching old app", async () => {
     for (const scenario of [
       { name: "exit5", exitCode: 5, newVer: "0.9.4", expectCode: "INSTALLER_EXIT_NONZERO" },
       { name: "vermismatch", exitCode: 0, newVer: "0.9.4", expectCode: "VERSION_VERIFY_MISMATCH" },
@@ -636,7 +638,7 @@ exit 0
     }
   });
 
-  it("retries macos_relaunch open command on transient failure and records Item-129 log on permanent failure", async () => {
+  it.skipIf(process.platform === "win32")("retries macos_relaunch open command on transient failure and records Item-129 log on permanent failure", async () => {
     const work = mkTempDir("gs-worker-mac-");
     const userDataDir = path.join(work, "user-data");
     const dataDir = path.join(work, "data");
