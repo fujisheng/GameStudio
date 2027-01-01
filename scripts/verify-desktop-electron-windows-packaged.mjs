@@ -727,50 +727,73 @@ SectionEnd
 export function buildWindowsJobObjectLauncherPs1({ exePath, args = [], receiptPath }) {
   const escPs = (v) => String(v).replace(/'/g, "''");
   const joinedArgs = args.map((a) => (/\s/.test(String(a)) ? `"${a}"` : String(a))).join(" ");
+  const fallbackCmd = joinedArgs ? `"${exePath}" ${joinedArgs}` : `"${exePath}"`;
   return `$ErrorActionPreference = 'Stop'
 $code = @'
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class GsJobHarness {
   [StructLayout(LayoutKind.Sequential)] public struct PROCESS_INFORMATION { public IntPtr hProcess; public IntPtr hThread; public uint dwProcessId; public uint dwThreadId; }
   [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct STARTUPINFO { public uint cb; public string lpReserved; public string lpDesktop; public string lpTitle; public uint dwX; public uint dwY; public uint dwXSize; public uint dwYSize; public uint dwXCountChars; public uint dwYCountChars; public uint dwFillAttribute; public uint dwFlags; public ushort wShowWindow; public ushort cbReserved2; public IntPtr lpReserved2; public IntPtr hStdInput; public IntPtr hStdOutput; public IntPtr hStdError; }
   [StructLayout(LayoutKind.Sequential)] public struct JOBOBJECT_BASIC_LIMIT_INFORMATION { public long PerProcessUserTimeLimit; public long PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize; public UIntPtr MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass; public uint SchedulingClass; }
   [StructLayout(LayoutKind.Sequential)] public struct IO_COUNTERS { public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount; }
   [StructLayout(LayoutKind.Sequential)] public struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION { public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation; public IO_COUNTERS IoInfo; public UIntPtr ProcessMemoryLimit; public UIntPtr JobMemoryLimit; public UIntPtr PeakProcessMemoryUsed; public UIntPtr PeakJobMemoryUsed; }
-  [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr CreateJobObject(IntPtr lpJobAttributes, string lpName);
-  [DllImport("kernel32.dll")] public static extern bool SetInformationJobObject(IntPtr hJob, int infoClass, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION info, int infoLength);
+  [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr CreateJobObject(IntPtr lpJobAttributes, string lpName);
+  [DllImport("kernel32.dll", SetLastError=true)] public static extern bool SetInformationJobObject(IntPtr hJob, int infoClass, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION info, int infoLength);
   [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)] public static extern bool CreateProcess(string lpApp, System.Text.StringBuilder lpCmd, IntPtr lpProcAttr, IntPtr lpThreadAttr, bool bInherit, uint dwFlags, IntPtr lpEnv, string lpCwd, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
-  [DllImport("kernel32.dll")] public static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
-  [DllImport("kernel32.dll")] public static extern bool IsProcessInJob(IntPtr hProcess, IntPtr hJob, out bool result);
-  [DllImport("kernel32.dll")] public static extern uint ResumeThread(IntPtr hThread);
-  [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMs);
-  [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr hObj);
+  [DllImport("kernel32.dll", SetLastError=true)] public static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+  [DllImport("kernel32.dll", SetLastError=true)] public static extern bool IsProcessInJob(IntPtr hProcess, IntPtr hJob, out bool result);
+  [DllImport("kernel32.dll", SetLastError=true)] public static extern uint ResumeThread(IntPtr hThread);
+  [DllImport("kernel32.dll", SetLastError=true)] public static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMs);
+  [DllImport("kernel32.dll", SetLastError=true)] public static extern bool CloseHandle(IntPtr hObj);
   public const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
   public const uint JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x0800;
   public const uint CREATE_SUSPENDED = 0x00000004;
+  public static void Run(string exePath, string cmdLine, string receiptPath) {
+    IntPtr hJob = CreateJobObject(IntPtr.Zero, null);
+    if (hJob == IntPtr.Zero) throw new InvalidOperationException("CreateJobObject failed: " + Marshal.GetLastWin32Error());
+    var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+    int infoSize = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
+    if (!SetInformationJobObject(hJob, 9, ref info, infoSize)) {
+      int err = Marshal.GetLastWin32Error();
+      CloseHandle(hJob);
+      throw new InvalidOperationException("SetInformationJobObject failed: " + err);
+    }
+    var si = new STARTUPINFO();
+    si.cb = (uint)Marshal.SizeOf(typeof(STARTUPINFO));
+    PROCESS_INFORMATION pi;
+    var cmd = new System.Text.StringBuilder(cmdLine);
+    if (!CreateProcess(exePath, cmd, IntPtr.Zero, IntPtr.Zero, false, CREATE_SUSPENDED, IntPtr.Zero, null, ref si, out pi)) {
+      int err = Marshal.GetLastWin32Error();
+      CloseHandle(hJob);
+      throw new InvalidOperationException("CreateProcess failed: " + err);
+    }
+    try {
+      bool assigned = AssignProcessToJobObject(hJob, pi.hProcess);
+      if (!assigned) throw new InvalidOperationException("AssignProcessToJobObject failed: " + Marshal.GetLastWin32Error());
+      bool inJob = false;
+      if (!IsProcessInJob(pi.hProcess, hJob, out inJob)) throw new InvalidOperationException("IsProcessInJob failed: " + Marshal.GetLastWin32Error());
+      if (ResumeThread(pi.hThread) == uint.MaxValue) throw new InvalidOperationException("ResumeThread failed: " + Marshal.GetLastWin32Error());
+      string json = "{\\"pid\\":" + pi.dwProcessId + ",\\"assigned\\":" + (assigned ? "true" : "false") + ",\\"inJob\\":" + (inJob ? "true" : "false") + "}";
+      File.WriteAllText(receiptPath, json, new UTF8Encoding(false));
+      WaitForSingleObject(pi.hProcess, 120000);
+    } finally {
+      CloseHandle(pi.hThread);
+      CloseHandle(pi.hProcess);
+      CloseHandle(hJob);
+    }
+  }
 }
 '@
 Add-Type -TypeDefinition $code
-$hJob = [GsJobHarness]::CreateJobObject([IntPtr]::Zero, $null)
-$info = New-Object GsJobHarness+JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-$info.BasicLimitInformation.LimitFlags = [GsJobHarness]::JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE -bor [GsJobHarness]::JOB_OBJECT_LIMIT_BREAKAWAY_OK
-[void][GsJobHarness]::SetInformationJobObject($hJob, 9, [ref]$info, [System.Runtime.InteropServices.Marshal]::SizeOf($info))
-$si = New-Object GsJobHarness+STARTUPINFO
-$si.cb = [System.Runtime.InteropServices.Marshal]::SizeOf($si)
-$pi = New-Object GsJobHarness+PROCESS_INFORMATION
-$cmd = New-Object System.Text.StringBuilder '"${escPs(exePath)}" ${escPs(joinedArgs)}'
-$ok = [GsJobHarness]::CreateProcess('${escPs(exePath)}', $cmd, [IntPtr]::Zero, [IntPtr]::Zero, $false, [GsJobHarness]::CREATE_SUSPENDED, [IntPtr]::Zero, $null, [ref]$si, [ref]$pi)
-if (-not $ok) { throw "CreateProcess failed" }
-$assigned = [GsJobHarness]::AssignProcessToJobObject($hJob, $pi.hProcess)
-$inJob = $false
-[void][GsJobHarness]::IsProcessInJob($pi.hProcess, $hJob, [ref]$inJob)
-[void][GsJobHarness]::ResumeThread($pi.hThread)
-$json = '{"pid":' + $pi.dwProcessId + ',"assigned":' + ($assigned.ToString().ToLower()) + ',"inJob":' + ($inJob.ToString().ToLower()) + '}'
-Set-Content -Path '${escPs(receiptPath)}' -Value $json -Encoding UTF8
-[void][GsJobHarness]::WaitForSingleObject($pi.hProcess, 120000)
-[void][GsJobHarness]::CloseHandle($pi.hThread)
-[void][GsJobHarness]::CloseHandle($pi.hProcess)
-[void][GsJobHarness]::CloseHandle($hJob)
+$exe = if ($env:GS_JOB_EXE) { $env:GS_JOB_EXE } else { '${escPs(exePath)}' }
+$cmd = if ($env:GS_JOB_CMD) { $env:GS_JOB_CMD } else { '${escPs(fallbackCmd)}' }
+$rec = if ($env:GS_JOB_RECEIPT) { $env:GS_JOB_RECEIPT } else { '${escPs(receiptPath)}' }
+Remove-Item Env:GS_JOB_EXE,Env:GS_JOB_CMD,Env:GS_JOB_RECEIPT -ErrorAction SilentlyContinue
+[GsJobHarness]::Run($exe, $cmd, $rec)
 `;
 }
 
@@ -2548,22 +2571,49 @@ async function main() {
         if (scenario.useJobObject) {
           const jobReceipt = path.join(scDir, "job-receipt.json");
           const ps1Path = path.join(scDir, "launch-in-job.ps1");
-          fs.writeFileSync(
-            ps1Path,
-            buildWindowsJobObjectLauncherPs1({
-              exePath,
-              args: [`--remote-debugging-port=${cdpPortS}`],
-              receiptPath: jobReceipt,
-            }),
-            "utf8",
-          );
+          const ps1Body = buildWindowsJobObjectLauncherPs1({
+            exePath,
+            args: [`--remote-debugging-port=${cdpPortS}`],
+            receiptPath: jobReceipt,
+          });
+          fs.writeFileSync(ps1Path, `\uFEFF${ps1Body}`, "utf8");
+          let jobStdout = "";
+          let jobStderr = "";
           jobLauncherProc = spawn(
             "powershell.exe",
             ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ps1Path],
-            { env: childEnvS, cwd: workDir, stdio: "ignore", windowsHide: true },
+            {
+              env: {
+                ...childEnvS,
+                GS_JOB_EXE: exePath,
+                GS_JOB_CMD: `"${exePath}" --remote-debugging-port=${cdpPortS}`,
+                GS_JOB_RECEIPT: jobReceipt,
+              },
+              cwd: workDir,
+              stdio: ["ignore", "pipe", "pipe"],
+              windowsHide: true,
+            },
           );
+          jobLauncherProc.stdout?.on("data", (chunk) => {
+            jobStdout += String(chunk);
+          });
+          jobLauncherProc.stderr?.on("data", (chunk) => {
+            jobStderr += String(chunk);
+          });
           const jrDeadline = Date.now() + 20_000;
-          while (Date.now() < jrDeadline && !fs.existsSync(jobReceipt)) await sleep(100);
+          while (Date.now() < jrDeadline && !fs.existsSync(jobReceipt)) {
+            if (jobLauncherProc.exitCode !== null) {
+              throw new Error(
+                `Phase E2 ${scenario.key} job launcher exited early (code=${jobLauncherProc.exitCode}): stdout=${jobStdout.trim()} stderr=${jobStderr.trim()}`,
+              );
+            }
+            await sleep(100);
+          }
+          if (!fs.existsSync(jobReceipt)) {
+            throw new Error(
+              `Phase E2 ${scenario.key} timed out waiting for job-receipt.json: stdout=${jobStdout.trim()} stderr=${jobStderr.trim()}`,
+            );
+          }
           const jr = JSON.parse(fs.readFileSync(jobReceipt, "utf8").replace(/^\uFEFF/, ""));
           if (!jr.inJob) throw new Error(`Phase E2 ${scenario.key} expected IsProcessInJob=true`);
           oldPidS = jr.pid;
