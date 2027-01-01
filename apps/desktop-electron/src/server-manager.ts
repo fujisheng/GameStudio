@@ -1214,7 +1214,10 @@ export interface ServerManagerOptions {
   cwd?: string;
   isPackaged?: boolean;
   startupTimeoutMs?: number;
-  probeFn?: (port: number) => Promise<LocalServerProbeInfo>;
+  probeFn?: (
+    port: number,
+    timeouts?: { connectMs?: number; readMs?: number },
+  ) => Promise<LocalServerProbeInfo>;
   nativeProcessSpawner?: WindowsHiddenProcessSpawner | null;
   nativeProcessInspector?: WindowsProcessInspector | null;
   processOps?: Partial<ServerProcessOps>;
@@ -1230,7 +1233,10 @@ export class ServerManager {
   private readonly cwd: string;
   private readonly isPackaged: boolean | undefined;
   private readonly startupTimeoutMs: number;
-  private readonly probeFn: (port: number) => Promise<LocalServerProbeInfo>;
+  private readonly probeFn: (
+    port: number,
+    timeouts?: { connectMs?: number; readMs?: number },
+  ) => Promise<LocalServerProbeInfo>;
   private readonly nativeProcessSpawner: WindowsHiddenProcessSpawner | null | undefined;
   private readonly nativeProcessInspector: WindowsProcessInspector | null | undefined;
   private readonly processOps: Partial<ServerProcessOps> | undefined;
@@ -2757,7 +2763,13 @@ export class ServerManager {
     const resolved = this.resolveRoot(extra.isPackaged);
     const nodeBin = resolved ? this.resolveNodeBin(resolved, extra.isPackaged) : null;
     const ignoredEnv = this.getIgnoredEnvOverrides(resolved, extra.isPackaged);
-    const probe = await this.probeFn(port);
+    let probe = await this.probeFn(port, { connectMs: 1000, readMs: 2500 });
+    if (
+      probe.probe === "port_occupied_by_other" &&
+      probe.error === "Timed out reading /healthz"
+    ) {
+      probe = await this.probeFn(port, { connectMs: 1000, readMs: 3000 });
+    }
     if (this.lastNativeSpawnerAvailable === null && process.platform === "win32" && this.nativeProcessSpawner !== null) {
       const loaded = tryLoadWindowsProcessSpawner({
         resourceDir: this.resourceDir,

@@ -32,6 +32,7 @@ import {
 } from "../src/lib/api";
 import { useEffect } from "react";
 import { StudioProvider, useStudio } from "../src/lib/store";
+import { resetInvalidationBus } from "../src/lib/query/invalidation-bus";
 import {
   createCoalescedRefresher,
   isSameJsonSnapshot,
@@ -365,6 +366,7 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
   const origMatchMedia = window.matchMedia;
 
   beforeEach(() => {
+    resetInvalidationBus();
     MockWebSocket.instances = [];
     window.localStorage.clear();
     window.localStorage.setItem("gamestudio_v3_startup", "last_location");
@@ -391,6 +393,7 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
 
   afterEach(() => {
     cleanup();
+    resetInvalidationBus();
     vi.useRealTimers();
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
@@ -449,8 +452,8 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
       },
     ];
 
-    let reportDeferred: ReturnType<typeof createDeferred<Response>> | null = null;
-    let diffDeferred: ReturnType<typeof createDeferred<Response>> | null = null;
+    let reportDeferred: ReturnType<typeof createDeferred<() => Response>> | null = null;
+    let diffDeferred: ReturnType<typeof createDeferred<() => Response>> | null = null;
     let knowledgeFileFetchCount = 0;
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -503,7 +506,7 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
         `/api/projects/${project.id}/task-reports/${currentJob.id}/diff-files`
       ) {
         if (diffDeferred) {
-          return diffDeferred.promise;
+          return diffDeferred.promise.then((makeRes) => makeRes());
         }
         return jsonResponse(currentManifest);
       }
@@ -512,7 +515,7 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
         `/api/projects/${project.id}/task-reports/${currentJob.id}`
       ) {
         if (reportDeferred) {
-          return reportDeferred.promise;
+          return reportDeferred.promise.then((makeRes) => makeRes());
         }
         return jsonResponse({ report: currentReport });
       }
@@ -617,8 +620,8 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
     expect(initialKnowledgeFetches).toBe(1);
 
     // 挂起后续报告与 diff 清单刷新请求，模拟网络耗时期间的连续 dispatch.updated
-    reportDeferred = createDeferred<Response>();
-    diffDeferred = createDeferred<Response>();
+    reportDeferred = createDeferred<() => Response>();
+    diffDeferred = createDeferred<() => Response>();
 
     await waitFor(() => {
       expect(MockWebSocket.instances.length).toBeGreaterThan(0);
@@ -685,8 +688,8 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
     diffDeferred = null;
 
     await act(async () => {
-      resolvedReport.resolve(jsonResponse({ report: currentReport }));
-      resolvedDiff.resolve(jsonResponse(currentManifest));
+      resolvedReport.resolve(() => jsonResponse({ report: currentReport }));
+      resolvedDiff.resolve(() => jsonResponse(currentManifest));
     });
 
     await waitFor(() => {
@@ -703,7 +706,7 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
     expect(knowledgeFileFetchCount).toBe(initialKnowledgeFetches);
 
     // 再次模拟偶发 HTTP 500 抖动：已有内容必须稳妥保留，不得被清空
-    reportDeferred = createDeferred<Response>();
+    reportDeferred = createDeferred<() => Response>();
     await act(async () => {
       ws.emitServerEvent({
         type: "dispatch.updated",
@@ -714,7 +717,7 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
     const failedDeferred = reportDeferred;
     reportDeferred = null;
     await act(async () => {
-      failedDeferred.resolve(jsonResponse({ error: "temporary error" }, 500));
+      failedDeferred.resolve(() => jsonResponse({ error: "temporary error" }, 500));
     });
     await waitFor(() => {
       expect(
@@ -735,7 +738,7 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
     const report = makeLiveReport(project.id, "job-live-plan");
     const plan = makeExplorePlan(project.id, "plan-active-1");
 
-    let harnessDeferred: ReturnType<typeof createDeferred<Response>> | null =
+    let harnessDeferred: ReturnType<typeof createDeferred<() => Response>> | null =
       null;
 
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
@@ -784,7 +787,7 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
       }
       if (url.pathname === `/api/projects/${project.id}/harness/state`) {
         if (harnessDeferred) {
-          return harnessDeferred.promise;
+          return harnessDeferred.promise.then((makeRes) => makeRes());
         }
         return jsonResponse({ activePlan: plan, plans: [plan] });
       }
@@ -875,7 +878,7 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
     const ws = MockWebSocket.instances[MockWebSocket.instances.length - 1]!;
 
     // 1. harness/state 请求 pending 时探索方案不能闪失
-    harnessDeferred = createDeferred<Response>();
+    harnessDeferred = createDeferred<() => Response>();
     await act(async () => {
       ws.emitServerEvent({
         type: "dispatch.updated",
@@ -889,7 +892,9 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
     const resolveFirstHarness = harnessDeferred;
     harnessDeferred = null;
     await act(async () => {
-      resolveFirstHarness.resolve(jsonResponse({ activePlan: plan, plans: [plan] }));
+      resolveFirstHarness.resolve(() =>
+        jsonResponse({ activePlan: plan, plans: [plan] }),
+      );
     });
 
     // 2. 用户主动点击「查看任务报告」切换到任务报告后，收到同一方案的更新不能强行切回探索方案

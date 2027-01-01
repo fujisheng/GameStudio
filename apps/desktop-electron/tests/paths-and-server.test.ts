@@ -2020,4 +2020,55 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     expect(cleanEnv.NODE_OPTIONS).toBeUndefined();
     expect(cleanEnv.GAMESTUDIO_WEB_DEV_URL).toBeUndefined();
   });
+
+  it("retries collectDiagnostics /healthz probe once when first read times out", async () => {
+    const dir = mkTempDir("gs-diag-retry-");
+    const calls: Array<{ port: number; timeouts?: { connectMs?: number; readMs?: number } }> = [];
+    const mgr = new ServerManager({
+      appVersion: "0.9.6",
+      cwd: dir,
+      dataDir: path.join(dir, "data"),
+      env: { ...process.env, STUDIO_DATA_DIR: path.join(dir, "data") },
+      probeFn: async (port, timeouts) => {
+        calls.push({ port, timeouts });
+        if (calls.length === 1) {
+          return {
+            probe: "port_occupied_by_other",
+            serverVersion: null,
+            webBuildId: null,
+            webBuiltAtMs: null,
+            serverCodeStale: false,
+            serverDistStale: null,
+            serverSourceAhead: false,
+            pendingMigrationsCount: 0,
+            buildMismatch: false,
+            corsAllowsElectron: null,
+            serverPid: null,
+            error: "Timed out reading /healthz",
+          };
+        }
+        return {
+          probe: "healthy",
+          serverVersion: "0.9.6",
+          webBuildId: "test-build",
+          webBuiltAtMs: Date.now(),
+          serverCodeStale: false,
+          serverDistStale: false,
+          serverSourceAhead: false,
+          pendingMigrationsCount: 0,
+          buildMismatch: false,
+          corsAllowsElectron: true,
+          serverPid: 12345,
+          isGameStudioHealthz: true,
+        };
+      },
+    });
+    const diag = await mgr.collectDiagnostics({ isPackaged: true });
+    expect(calls).toHaveLength(2);
+    expect(diag.localServerRunning).toBe(true);
+    expect(diag.probe.probe).toBe("healthy");
+    expect(diag.probe.corsAllowsElectron).toBe(true);
+    expect(calls[0]?.timeouts).toEqual({ connectMs: 1000, readMs: 2500 });
+    expect(calls[1]?.timeouts).toEqual({ connectMs: 1000, readMs: 3000 });
+  });
 });

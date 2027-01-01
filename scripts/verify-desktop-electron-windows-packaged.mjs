@@ -1312,10 +1312,17 @@ async function main() {
       throw new Error(`Phase B Electron bridge missing/invalid: ${JSON.stringify(bridgeB)}`);
     }
 
-    const diagB = await cdpB.evalJson(
-      `window.gsDesktop.invoke("get_desktop_diagnostics")`,
-      true,
-    );
+    let diagB = null;
+    const diagDeadline = Date.now() + 15_000;
+    while (Date.now() < diagDeadline) {
+      diagB = await cdpB
+        .evalJson(`window.gsDesktop.invoke("get_desktop_diagnostics")`, true)
+        .catch(() => null);
+      if (diagB?.localServerRunning === true && diagB?.probe?.corsAllowsElectron === true) {
+        break;
+      }
+      await sleep(500);
+    }
     if (diagB?.isPackaged !== true) {
       throw new Error(`Phase B expected isPackaged=true, got ${JSON.stringify(diagB)}`);
     }
