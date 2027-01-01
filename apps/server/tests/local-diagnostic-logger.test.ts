@@ -106,6 +106,87 @@ describe("LocalDiagnosticLogger — release lock, privacy guards, redaction & ro
         existsSync: () => true,
       }),
     ).toBe("release");
+    // Unconditional lock: dev/debug/trace env vars must NOT bypass packaged or release modes
+    expect(
+      resolveBuildLogMode({
+        env: {
+          GAMESTUDIO_PACKAGED: "1",
+          GAMESTUDIO_LOCAL_DEBUG_LOG: "1",
+          GAMESTUDIO_BUILD_MODE: "dev",
+          GAMESTUDIO_SERVER_RUNTIME_MODE: "repo_dev",
+          GAMESTUDIO_LOG_LEVEL: "trace",
+        },
+        existsSync: () => true,
+      }),
+    ).toBe("release");
+    expect(
+      resolveBuildLogMode({
+        serverRuntimeMode: "bundled_desktop",
+        env: {
+          GAMESTUDIO_LOCAL_DEBUG_LOG: "1",
+          GAMESTUDIO_BUILD_MODE: "dev",
+          GAMESTUDIO_LOG_LEVEL: "trace",
+        },
+        existsSync: () => true,
+      }),
+    ).toBe("release");
+    expect(
+      resolveBuildLogMode({
+        serverRuntimeMode: "packaged",
+        env: {
+          GAMESTUDIO_LOCAL_DEBUG_LOG: "1",
+          GAMESTUDIO_BUILD_MODE: "dev",
+          GAMESTUDIO_LOG_LEVEL: "trace",
+        },
+        existsSync: () => true,
+      }),
+    ).toBe("release");
+    expect(
+      resolveBuildLogMode({
+        env: {
+          GAMESTUDIO_LOCAL_DEBUG_LOG: "1",
+          GAMESTUDIO_BUILD_MODE: "dev",
+          GAMESTUDIO_SERVER_RUNTIME_MODE: "repo_dev",
+          GAMESTUDIO_LOG_LEVEL: "trace",
+        },
+        moduleFilePath:
+          "/Applications/GameStudio.app/Contents/Resources/server-runtime/apps/server/dist/diagnostics/local-diagnostic-logger.js",
+        existsSync: () => true,
+      }),
+    ).toBe("release");
+    expect(
+      resolveBuildLogMode({
+        env: {
+          GAMESTUDIO_LOCAL_DEBUG_LOG: "1",
+          GAMESTUDIO_BUILD_MODE: "dev",
+          GAMESTUDIO_SERVER_RUNTIME_MODE: "repo_dev",
+          GAMESTUDIO_LOG_LEVEL: "trace",
+        },
+        moduleFilePath:
+          "C:\\Users\\Alice\\AppData\\Local\\Programs\\GameStudio\\resources\\server-runtime\\apps\\server\\dist\\diagnostics\\local-diagnostic-logger.js",
+        existsSync: () => true,
+      }),
+    ).toBe("release");
+    // Runtime manifest marker locks even non-standard install paths to release mode
+    const customRuntimeRoot = makeTempDir("gs-custom-release-runtime-");
+    const customDiagDir = path.join(customRuntimeRoot, "apps", "server", "dist", "diagnostics");
+    fs.mkdirSync(customDiagDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(customRuntimeRoot, "runtime-manifest.json"),
+      JSON.stringify({ releaseBuild: true, buildLogMode: "release" }),
+      "utf8",
+    );
+    expect(
+      resolveBuildLogMode({
+        env: {
+          GAMESTUDIO_LOCAL_DEBUG_LOG: "1",
+          GAMESTUDIO_BUILD_MODE: "dev",
+          GAMESTUDIO_SERVER_RUNTIME_MODE: "repo_dev",
+          GAMESTUDIO_LOG_LEVEL: "trace",
+        },
+        moduleFilePath: path.join(customDiagDir, "local-diagnostic-logger.js"),
+      }),
+    ).toBe("release");
     expect(
       resolveBuildLogMode({
         env: { NODE_ENV: "production" },

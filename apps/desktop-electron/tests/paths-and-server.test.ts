@@ -857,6 +857,35 @@ setTimeout(() => {
     expect(winOpts.env.TMP).toBe("C:\\Users\\Alice\\.gamestudio\\tmp");
   });
 
+  it("enforces release error-only log lock env and strips debug overrides when stripBundledEnvOverrides is true", () => {
+    const bundledOpts = resolveLocalServerSpawnOptions({
+      env: {
+        PATH: "/usr/bin",
+        GAMESTUDIO_BUILD_MODE: "dev",
+        GAMESTUDIO_SERVER_RUNTIME_MODE: "repo_dev",
+        GAMESTUDIO_LOG_LEVEL: "trace",
+        GAMESTUDIO_LOCAL_DEBUG_LOG: "1",
+      },
+      launch: {
+        root: "/Applications/GameStudio.app/Contents/Resources/server-runtime",
+        nodeBin: "/Applications/GameStudio.app/Contents/Resources/server-runtime/bin/node",
+        entryJs: "/Applications/GameStudio.app/Contents/Resources/server-runtime/apps/server/dist/index.js",
+        webDist: "/Applications/GameStudio.app/Contents/Resources/web-dist",
+        dataDir: "/Users/alice/Library/Application Support/GameStudio",
+      },
+      port: 3900,
+      isWindows: false,
+      stripBundledEnvOverrides: true,
+    });
+
+    expect(bundledOpts.env.GAMESTUDIO_RELEASE_BUILD).toBe("1");
+    expect(bundledOpts.env.GAMESTUDIO_BUILD_MODE).toBe("release");
+    expect(bundledOpts.env.GAMESTUDIO_PACKAGED).toBe("1");
+    expect(bundledOpts.env.GAMESTUDIO_SERVER_RUNTIME_MODE).toBe("bundled_desktop");
+    expect(bundledOpts.env.GAMESTUDIO_LOG_LEVEL).toBeUndefined();
+    expect(bundledOpts.env.GAMESTUDIO_LOCAL_DEBUG_LOG).toBeUndefined();
+  });
+
   it("falls back to next free port when default port is occupied by another service and collects rich diagnostics", async () => {
     const dir = mkTempDir("gs-mgr-fallback-");
     const dataDir = path.join(dir, "data");

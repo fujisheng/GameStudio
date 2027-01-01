@@ -218,6 +218,13 @@ function detectServerRuntimeMode(
   serverDistDir: string,
   monorepoRoot: string,
 ): "repo_dev" | "bundled_desktop" | "standalone" {
+  const normalized = serverDistDir.replace(/\\/g, "/");
+  if (
+    normalized.includes("/server-runtime") ||
+    normalized.includes(".app/Contents/Resources")
+  ) {
+    return "bundled_desktop";
+  }
   const explicit = process.env.GAMESTUDIO_SERVER_RUNTIME_MODE?.trim();
   if (
     explicit === "repo_dev" ||
@@ -231,13 +238,6 @@ function detectServerRuntimeMode(
     fs.existsSync(path.join(monorepoRoot, "package.json"))
   ) {
     return "repo_dev";
-  }
-  const normalized = serverDistDir.replace(/\\/g, "/");
-  if (
-    normalized.includes("/server-runtime") ||
-    normalized.includes(".app/Contents/Resources")
-  ) {
-    return "bundled_desktop";
   }
   return "standalone";
 }

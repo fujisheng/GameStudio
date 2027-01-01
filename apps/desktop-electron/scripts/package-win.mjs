@@ -517,6 +517,7 @@ async function main() {
   }
 
   let serverRuntimeStaged = false;
+  let releaseLogLock = false;
   if (!opts.skipServerRuntime) {
     const serverRuntimeOut = path.join(resourcesDir, "server-runtime");
     if (opts.serverRuntimeDir) {
@@ -532,6 +533,17 @@ async function main() {
         includeNode: true,
       });
     }
+    const manifestPath = path.join(serverRuntimeOut, "runtime-manifest.json");
+    if (!fs.existsSync(manifestPath)) {
+      throw new Error(`Missing runtime-manifest.json in staged server runtime: ${manifestPath}`);
+    }
+    const runtimeManifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    if (runtimeManifest.releaseBuild !== true || runtimeManifest.buildLogMode !== "release") {
+      throw new Error(
+        `Staged server runtime must lock release error-only logging (releaseBuild=true, buildLogMode="release")`,
+      );
+    }
+    releaseLogLock = true;
     serverRuntimeStaged = true;
   }
 
@@ -574,6 +586,7 @@ async function main() {
         version,
         arch: "x64",
         serverRuntimeStaged,
+        releaseLogLock,
         installer: {
           path: outExe,
           sizeBytes: exeStat.size,

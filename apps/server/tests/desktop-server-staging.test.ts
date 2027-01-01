@@ -146,12 +146,16 @@ describe("scripts/stage-desktop-server.mjs & bundled server runtime (TDD)", () =
       bundledNode: boolean;
       browserCliStaged: boolean;
       unityUpmPackageStaged: boolean;
+      releaseBuild?: boolean;
+      buildLogMode?: string;
       nodeVersion: string;
       arch: string;
     };
     expect(manifest.bundledNode).toBe(true);
     expect(manifest.browserCliStaged).toBe(true);
     expect(manifest.unityUpmPackageStaged).toBe(true);
+    expect(manifest.releaseBuild).toBe(true);
+    expect(manifest.buildLogMode).toBe("release");
     expect(manifest.nodeVersion).toBe(process.version);
     expect(manifest.arch).toBe(process.arch);
   });
@@ -188,6 +192,10 @@ describe("scripts/stage-desktop-server.mjs & bundled server runtime (TDD)", () =
         STUDIO_DISCOVERY_ENABLED: "false",
         STUDIO_ADMIN_USERNAME: "admin",
         STUDIO_ADMIN_PASSWORD: adminPassword,
+        GAMESTUDIO_LOG_LEVEL: "trace",
+        GAMESTUDIO_LOCAL_DEBUG_LOG: "1",
+        GAMESTUDIO_BUILD_MODE: "dev",
+        GAMESTUDIO_SERVER_RUNTIME_MODE: "repo_dev",
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -198,6 +206,9 @@ describe("scripts/stage-desktop-server.mjs & bundled server runtime (TDD)", () =
       const healthz = await waitForHealthz(port, 15_000);
       expect(healthz.status).toBe("ok");
       expect(healthz.pendingMigrationsCount).toBe(0);
+      expect((healthz as { serverRuntimeMode?: string }).serverRuntimeMode).toBe(
+        "bundled_desktop",
+      );
 
       const loginRes = await fetch(`http://127.0.0.1:${port}/api/auth/login`, {
         method: "POST",
@@ -238,6 +249,8 @@ describe("scripts/stage-desktop-server.mjs & bundled server runtime (TDD)", () =
 
       // Must write capability runs to STUDIO_DATA_DIR/capability-runs, never inside read-only bundle
       expect(fs.existsSync(path.join(dataDir, "capability-runs"))).toBe(true);
+      // Packaged runtime must stay locked to release error-only logging with zero diagnostics dir
+      expect(fs.existsSync(path.join(dataDir, "logs", "diagnostics"))).toBe(false);
       expect(fs.existsSync(path.join(stageDir, "artifacts"))).toBe(false);
     } catch (err) {
       throw new Error(

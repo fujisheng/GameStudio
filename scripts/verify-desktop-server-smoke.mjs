@@ -159,6 +159,10 @@ export async function runDesktopServerSmoke(options = {}) {
       STUDIO_DISCOVERY_ENABLED: "false",
       STUDIO_ADMIN_USERNAME: "admin",
       STUDIO_ADMIN_PASSWORD: adminPassword,
+      GAMESTUDIO_LOG_LEVEL: "trace",
+      GAMESTUDIO_LOCAL_DEBUG_LOG: "1",
+      GAMESTUDIO_BUILD_MODE: "dev",
+      GAMESTUDIO_SERVER_RUNTIME_MODE: "repo_dev",
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -206,6 +210,11 @@ export async function runDesktopServerSmoke(options = {}) {
         `服务端数据库迁移未就绪: pendingMigrationsCount=${healthz.pendingMigrationsCount}`,
       );
     }
+    if (healthz.serverRuntimeMode !== "bundled_desktop") {
+      throw new Error(
+        `打包服务端运行模式异常（应为 bundled_desktop）: serverRuntimeMode=${String(healthz.serverRuntimeMode)}`,
+      );
+    }
 
     const indexRes = await fetch(`http://127.0.0.1:${port}/`, {
       cache: "no-store",
@@ -243,6 +252,10 @@ export async function runDesktopServerSmoke(options = {}) {
     const projectsOk = projectsRes.status === 200;
     if (!projectsOk) {
       throw new Error(`受保护项目列表接口校验失败: status=${projectsRes.status}`);
+    }
+
+    if (fs.existsSync(path.join(dataDir, "logs", "diagnostics"))) {
+      throw new Error("正式打包服务端未锁死纯错误日志：检测到 logs/diagnostics 目录被创建");
     }
 
     const secretFileName = `local-desktop-auth-${port}.json`;
@@ -323,6 +336,7 @@ export async function runDesktopServerSmoke(options = {}) {
       loginOk,
       projectsOk,
       localDesktopBootstrapOk: true,
+      releaseLogLockOk: true,
     };
   } finally {
     await stopChildProcess(child);

@@ -221,6 +221,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          GAMESTUDIO_RELEASE_BUILD: "1"
+          GAMESTUDIO_BUILD_MODE: "release"
         run: |
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
             echo "::error::Missing TAURI_SIGNING_PRIVATE_KEY Secret"
@@ -289,6 +291,8 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          GAMESTUDIO_RELEASE_BUILD: "1"
+          GAMESTUDIO_BUILD_MODE: "release"
         run: |
           if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
             Write-Error "Missing TAURI_SIGNING_PRIVATE_KEY Secret"

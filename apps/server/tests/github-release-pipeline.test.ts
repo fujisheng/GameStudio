@@ -397,6 +397,8 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
     expect(releaseYml).toContain("desktop:electron:install");
     expect(releaseYml).toContain("apps/desktop-electron/scripts/package-mac.mjs");
     expect(releaseYml).toContain("apps/desktop-electron/scripts/package-win.mjs");
+    expect(releaseYml).toContain("GAMESTUDIO_RELEASE_BUILD: \"1\"");
+    expect(releaseYml).toContain("GAMESTUDIO_BUILD_MODE: \"release\"");
     expect(releaseYml).not.toContain("npx tauri build");
     expect(releaseYml).not.toContain("GameStudio/GameStudio");
     expect(releaseYml).not.toContain("generate_release_notes: true");

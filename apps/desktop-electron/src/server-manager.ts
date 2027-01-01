@@ -137,6 +137,12 @@ export function resolveLocalServerSpawnOptions(opts: {
       ? {
           GAMESTUDIO_ROOT: undefined,
           GAMESTUDIO_NODE_BIN: undefined,
+          GAMESTUDIO_RELEASE_BUILD: "1",
+          GAMESTUDIO_BUILD_MODE: "release",
+          GAMESTUDIO_PACKAGED: "1",
+          GAMESTUDIO_SERVER_RUNTIME_MODE: "bundled_desktop",
+          GAMESTUDIO_LOG_LEVEL: undefined,
+          GAMESTUDIO_LOCAL_DEBUG_LOG: undefined,
         }
       : {}),
   };

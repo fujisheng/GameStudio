@@ -409,6 +409,8 @@ export function stageDesktopServerRuntime(options = {}) {
     browserCliStaged: true,
     unityUpmPackageStaged: true,
     nativePluginsStaged,
+    releaseBuild: true,
+    buildLogMode: "release",
     packageCount: runtimePackages.length,
   };
   fs.writeFileSync(

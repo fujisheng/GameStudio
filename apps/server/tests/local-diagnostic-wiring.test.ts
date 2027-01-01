@@ -279,8 +279,10 @@ describe("Item 129 Stage 2 — end-to-end 6-domain local diagnostic wiring", () 
   it("hard-locks bundled_desktop release builds to error-only logs with zero diagnostics dir or non-error records", async () => {
     const prevLogLevel = process.env.GAMESTUDIO_LOG_LEVEL;
     const prevLocalDebug = process.env.GAMESTUDIO_LOCAL_DEBUG_LOG;
+    const prevBuildMode = process.env.GAMESTUDIO_BUILD_MODE;
     process.env.GAMESTUDIO_LOG_LEVEL = "trace";
-    delete process.env.GAMESTUDIO_LOCAL_DEBUG_LOG;
+    process.env.GAMESTUDIO_LOCAL_DEBUG_LOG = "1";
+    process.env.GAMESTUDIO_BUILD_MODE = "dev";
     try {
       const dataDir = makeTempDir("gs-diag-rel-");
       const repoDir = makeTempDir("gs-diag-rel-repo-");
@@ -376,7 +378,10 @@ describe("Item 129 Stage 2 — end-to-end 6-domain local diagnostic wiring", () 
     } finally {
       if (prevLogLevel === undefined) delete process.env.GAMESTUDIO_LOG_LEVEL;
       else process.env.GAMESTUDIO_LOG_LEVEL = prevLogLevel;
-      if (prevLocalDebug !== undefined) process.env.GAMESTUDIO_LOCAL_DEBUG_LOG = prevLocalDebug;
+      if (prevLocalDebug === undefined) delete process.env.GAMESTUDIO_LOCAL_DEBUG_LOG;
+      else process.env.GAMESTUDIO_LOCAL_DEBUG_LOG = prevLocalDebug;
+      if (prevBuildMode === undefined) delete process.env.GAMESTUDIO_BUILD_MODE;
+      else process.env.GAMESTUDIO_BUILD_MODE = prevBuildMode;
     }
   });
 });

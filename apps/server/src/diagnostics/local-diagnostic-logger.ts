@@ -141,6 +141,7 @@ export interface ResolveBuildLogModeOptions {
   serverRuntimeMode?: string;
   moduleFilePath?: string;
   existsSync?: (candidatePath: string) => boolean;
+  readFileSync?: (candidatePath: string, encoding: BufferEncoding) => string;
 }
 
 export interface LocalDiagnosticLoggerOptions {
@@ -154,6 +155,7 @@ export interface LocalDiagnosticLoggerOptions {
   serverRuntimeMode?: string;
   moduleFilePath?: string;
   existsSync?: (candidatePath: string) => boolean;
+  readFileSync?: (candidatePath: string, encoding: BufferEncoding) => string;
   now?: () => Date;
 }
 
@@ -291,6 +293,34 @@ function hasRepoCheckout(
   return false;
 }
 
+function hasReleaseRuntimeManifest(
+  moduleFilePath: string,
+  existsFn: (candidatePath: string) => boolean,
+  readFileSyncFn: (candidatePath: string, encoding: BufferEncoding) => string,
+): boolean {
+  let cursor = path.dirname(path.resolve(moduleFilePath));
+  for (let depth = 0; depth < 6; depth += 1) {
+    const manifestPath = path.join(cursor, "runtime-manifest.json");
+    try {
+      if (existsFn(manifestPath)) {
+        const parsed = JSON.parse(readFileSyncFn(manifestPath, "utf8")) as {
+          releaseBuild?: unknown;
+          buildLogMode?: unknown;
+        };
+        if (parsed?.releaseBuild === true || parsed?.buildLogMode === "release") {
+          return true;
+        }
+      }
+    } catch {
+      // Ignore unreadable or mocked manifest checks so unit tests remain isolated
+    }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
+  }
+  return false;
+}
+
 /**
  * 识别当前构建/运行模式：
  * - release：正式发布构建，硬锁仅允许输出本地 error 日志，禁止调试追踪
@@ -306,26 +336,28 @@ export function resolveBuildLogMode(
   )
     ?.trim()
     .toLowerCase();
+  const moduleFilePath = options.moduleFilePath ?? fileURLToPath(import.meta.url);
+  const normalizedModulePath = moduleFilePath.replace(/\\/g, "/");
+  const existsFn = options.existsSync ?? fs.existsSync;
+  const readFileSyncFn =
+    options.readFileSync ??
+    ((candidatePath: string, encoding: BufferEncoding) =>
+      fs.readFileSync(candidatePath, encoding));
 
-  // 1. 无条件发布硬锁优先级最高，防止被任何开发开关绕过
+  // 1. 无条件发布与打包硬锁优先级最高，禁止任何环境变量绕过
   if (
     isTruthyFlag(env.GAMESTUDIO_RELEASE_BUILD) ||
-    buildModeEnv === "release"
+    buildModeEnv === "release" ||
+    isTruthyFlag(env.GAMESTUDIO_PACKAGED) ||
+    runtimeMode === "bundled_desktop" ||
+    runtimeMode === "packaged" ||
+    PACKAGED_PATH_RE.test(normalizedModulePath) ||
+    hasReleaseRuntimeManifest(moduleFilePath, existsFn, readFileSyncFn)
   ) {
     return "release";
   }
 
-  // 1b. 打包运行态默认锁定为 release，仅显式 GAMESTUDIO_LOCAL_DEBUG_LOG=1 时允许本地调试诊断
-  const localDebugOverride = isTruthyFlag(env.GAMESTUDIO_LOCAL_DEBUG_LOG);
-  if (
-    isTruthyFlag(env.GAMESTUDIO_PACKAGED) ||
-    runtimeMode === "bundled_desktop" ||
-    runtimeMode === "packaged"
-  ) {
-    return localDebugOverride ? "dev" : "release";
-  }
-
-  // 2. 无发布硬锁时允许显式开发调试模式
+  // 2. 非发布/非打包态允许显式开发调试模式
   if (
     buildModeEnv === "dev" ||
     buildModeEnv === "debug" ||
@@ -334,15 +366,7 @@ export function resolveBuildLogMode(
     return "dev";
   }
 
-  // 3. 打包产物路径特征检测
-  const moduleFilePath = options.moduleFilePath ?? fileURLToPath(import.meta.url);
-  const normalizedModulePath = moduleFilePath.replace(/\\/g, "/");
-  if (PACKAGED_PATH_RE.test(normalizedModulePath)) {
-    return localDebugOverride ? "dev" : "release";
-  }
-
-  // 4. 源码仓库检出态检测；无法确认处于源码调试态时按 release  fail-closed
-  const existsFn = options.existsSync ?? fs.existsSync;
+  // 3. 源码仓库检出态检测；无法确认处于源码调试态时按 release fail-closed
   if (hasRepoCheckout(moduleFilePath, existsFn)) {
     return "dev";
   }
@@ -605,6 +629,7 @@ export class LocalDiagnosticLogger {
         serverRuntimeMode: options.serverRuntimeMode,
         moduleFilePath: options.moduleFilePath,
         existsSync: options.existsSync,
+        readFileSync: options.readFileSync,
       });
     this.logsDir =
       options.logsDir?.trim() ||
